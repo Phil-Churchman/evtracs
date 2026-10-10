@@ -343,6 +343,20 @@ a:hover { text-decoration: none; }
   border-left: 1px solid var(--ap-hairline-strong);
 }
 
+/* The EV-TRACS wordmark comes in two colourings; only the one drawn for the
+   current theme is shown. It sits a little shorter than the project mark
+   because its letters fill most of its height. */
+.ap-nav .navbar-brand .ap-brand-logo { height: 20px; }
+.ap-nav .navbar-brand .ap-brand-logo.for-dark { display: none; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-bs-theme="light"]) .ap-nav .navbar-brand .ap-brand-logo.for-light { display: none; }
+  :root:not([data-bs-theme="light"]) .ap-nav .navbar-brand .ap-brand-logo.for-dark { display: block; }
+}
+
+:root[data-bs-theme="dark"] .ap-nav .navbar-brand .ap-brand-logo.for-light { display: none; }
+:root[data-bs-theme="dark"] .ap-nav .navbar-brand .ap-brand-logo.for-dark { display: block; }
+
 .ap-nav .nav-link {
   font-size: 0.875rem;
   font-weight: 400;

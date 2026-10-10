@@ -210,6 +210,31 @@
     applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
   }
 
+  // --- Home-screen icon -----------------------------------------------------
+  //
+  // iOS reads the apple-touch-icon once, when the site is added to the home
+  // screen, and offers a web app no dark variant of its own. Pointing the link
+  // at the dark artwork while the phone is in dark mode is the nearest thing:
+  // the icon matches the phone at install time. This follows the phone, not
+  // the site's own theme toggle, since the icon lives on the phone's screen.
+
+  function applyTouchIcon() {
+    var link = document.querySelector('link[rel="apple-touch-icon"]');
+    if (!link) {
+      return;
+    }
+    link.href = "static/images/icon-" + (systemPrefersDark() ? "dark-" : "") +
+                "192x192.png";
+  }
+
+  applyTouchIcon();
+  if (window.matchMedia) {
+    var darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    if (darkQuery.addEventListener) {
+      darkQuery.addEventListener("change", applyTouchIcon);
+    }
+  }
+
   // --- Navigation -----------------------------------------------------------
 
   function navLink(page, label, current) {
@@ -261,7 +286,11 @@
       '<a href="' + MOVING_IMPACT_URL + '" target="_blank" rel="noopener" ' +
       'title="Moving IMPACT project"><img src="static/images/moving-impact-logo.png" ' +
       'alt="Moving IMPACT"></a>' +
-      '<a href="index.html" class="ap-brand-name">EV-TRACS</a></span>' +
+      '<a href="index.html" class="ap-brand-name" title="EV-TRACS home">' +
+      '<img src="static/images/evtracs_logo.svg" class="ap-brand-logo for-light" ' +
+      'alt="EV-TRACS">' +
+      '<img src="static/images/evtracs_logo_dark.svg" class="ap-brand-logo for-dark" ' +
+      'alt="EV-TRACS"></a></span>' +
       '<button class="navbar-toggler" type="button" data-bs-toggle="collapse" ' +
       'data-bs-target="#navbarTopContent" aria-controls="navbarTopContent" ' +
       'aria-expanded="false" aria-label="Toggle navigation">' +
