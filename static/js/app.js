@@ -224,7 +224,7 @@
       return;
     }
     link.href = "static/images/icon-" + (systemPrefersDark() ? "dark-" : "") +
-                "192x192.png";
+                "192x192.png?v=2";
   }
 
   applyTouchIcon();
