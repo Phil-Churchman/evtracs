@@ -210,31 +210,6 @@
     applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
   }
 
-  // --- Home-screen icon -----------------------------------------------------
-  //
-  // iOS reads the apple-touch-icon once, when the site is added to the home
-  // screen, and offers a web app no dark variant of its own. Pointing the link
-  // at the dark artwork while the phone is in dark mode is the nearest thing:
-  // the icon matches the phone at install time. This follows the phone, not
-  // the site's own theme toggle, since the icon lives on the phone's screen.
-
-  function applyTouchIcon() {
-    var link = document.querySelector('link[rel="apple-touch-icon"]');
-    if (!link) {
-      return;
-    }
-    link.href = "static/images/icon-" + (systemPrefersDark() ? "dark-" : "") +
-                "192x192.png?v=2";
-  }
-
-  applyTouchIcon();
-  if (window.matchMedia) {
-    var darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    if (darkQuery.addEventListener) {
-      darkQuery.addEventListener("change", applyTouchIcon);
-    }
-  }
-
   // --- Navigation -----------------------------------------------------------
 
   function navLink(page, label, current) {
