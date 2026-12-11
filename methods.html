@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="referrer" content="no-referrer-when-downgrade">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="EV-TRACS">
+    <link rel="apple-touch-icon" href="static/images/icon-192x192.png">
+
+    <title>Method selection &mdash; EV-TRACS</title>
+
+    <script>
+      // Set before paint so moving between pages never flashes the other theme.
+      try {
+        var savedTheme = localStorage.getItem("evtracs.theme");
+        if (savedTheme === "dark" || savedTheme === "light") {
+          document.documentElement.setAttribute("data-bs-theme", savedTheme);
+        }
+      } catch (e) {}
+    </script>
+
+    <link href="static/css/bootstrap.css" rel="stylesheet">
+    <link href="static/icons/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="static/css/apple.css" rel="stylesheet">
+  </head>
+
+  <body id="body">
+    <div id="site-nav"></div>
+
+    <div class="ap-shell ap-shell-narrow">
+      <header class="ap-page-head">
+        <p class="ap-eyebrow mb-2">Electric Vehicle - Trip, Routing and Charging Simulator (EV-TRACS)</p>
+        <h1>Method type selection <span class="ap-beta is-large">Beta</span></h1>
+        <p class="ap-lead mt-2">
+          Which modelling method suits your EV charging or battery swapping
+          question? Answer three or four questions to narrow the choice from
+          eleven method types to the one or two the literature typically uses.
+        </p>
+      </header>
+
+      <div class="alert alert-warning d-flex align-items-start gap-2 mb-4" role="note">
+        <i class="bi bi-cone-striped"></i>
+        <span>
+          <strong>Beta &mdash; under development.</strong> This tool draws on a
+          literature review that has not yet been published. Its questions,
+          figures and article classifications may change, so check suggestions
+          against the source articles before relying on them.
+        </span>
+      </div>
+
+      <div id="pageError" hidden></div>
+
+      <div class="card mb-4">
+        <div class="card-header d-flex align-items-center justify-content-between gap-2">
+          <span class="card-title d-flex align-items-center gap-2">
+            <i class="bi bi-signpost-split text-body-secondary"></i> Find a method type
+          </span>
+          <button type="button" class="btn btn-sm btn-secondary" id="msRestart" hidden>
+            <i class="bi bi-arrow-counterclockwise"></i> Start again
+          </button>
+        </div>
+        <div class="card-body">
+          <ol class="ap-ms-trail" id="msTrail"></ol>
+          <div id="msStep"></div>
+        </div>
+      </div>
+
+      <div id="msResult"></div>
+
+      <div class="card mb-4">
+        <div class="card-header d-flex align-items-center gap-2">
+          <i class="bi bi-info-circle text-body-secondary"></i>
+          <span class="card-title">Where this comes from</span>
+        </div>
+        <div class="card-body">
+          <p>
+            The questions follow the method selection decision tree in
+            <em>Aligning methods to questions: a systematic literature review of
+            approaches for modelling EV charging and battery swapping</em>. The
+            figures come from the review&rsquo;s classification of
+            <strong>7,271 articles</strong> by research question category, by
+            method type (11 types) and by model role.
+          </p>
+          <p>
+            Each article&rsquo;s role was assigned by searching its title,
+            abstract and keywords for 163 weighted keyword cues: the role with
+            the highest score is its primary role, a tie makes it mixed, and another
+            role scoring at least 2 and at least half the primary score is
+            recorded as secondary.
+            Specific methods are the techniques named in the same fields,
+            matched against the review&rsquo;s method terms lookup.
+          </p>
+          <ol class="ap-pipeline mb-3">
+            <li>
+              <h3>Research question category</h3>
+              <p>Narrows the choice to the two to four method types used by at
+                least 20% of the category&rsquo;s articles.</p>
+            </li>
+            <li>
+              <h3>Role of the model</h3>
+              <p>Prescriptive, strategic, evaluative, predictive or
+                explanatory. Each category is associated with one or two of
+                these.</p>
+            </li>
+            <li>
+              <h3>Deciding criterion</h3>
+              <p>Problem size and non-linearity, the outcome to be assessed, the
+                data available, or the level at which behaviour is explained.</p>
+            </li>
+          </ol>
+          <p class="ap-hint mb-0">
+            The tree reflects how methods are applied in the reviewed
+            literature. It shows which methods are typically used for a given
+            purpose, not which one is necessarily best for a particular study.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <script src="static/js/bootstrap.bundle.js"></script>
+    <script src="static/js/app.js"></script>
+    <script src="static/js/methods.js"></script>
+    <script src="static/js/register-sw.js"></script>
+  </body>
+</html>

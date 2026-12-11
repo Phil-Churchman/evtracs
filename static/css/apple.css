@@ -2254,7 +2254,491 @@ label.btn { cursor: pointer; }
 }
 
 /* -------------------------------------------------------------------------
-   25. Motion preferences
+   25. Method selection
+   ---------------------------------------------------------------------- */
+
+/* "Beta" tag for features still under development, in the nav and headings. */
+.ap-beta {
+  display: inline-block;
+  padding: 0.0625rem 0.375rem;
+  border-radius: var(--ap-r-pill);
+  background: rgba(var(--bs-warning-rgb), 0.18);
+  color: var(--ap-orange);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 0.15em;
+}
+
+.ap-beta.is-large {
+  font-size: 0.875rem;
+  padding: 0.125rem 0.625rem;
+  vertical-align: 0.6em;
+  letter-spacing: 0.06em;
+}
+
+/* Answers so far, each with a way back to that question. */
+.ap-ms-trail {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ap-ms-trail:not(:empty) + :not(:empty) {
+  margin-top: 1.5rem;
+}
+
+.ap-ms-trail > li:last-child { border-bottom: 0; }
+
+.ap-ms-trail > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--ap-hairline);
+}
+
+.ap-ms-trail-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ap-ms-trail-q {
+  font-size: 0.75rem;
+  color: var(--ap-ink-4);
+}
+
+.ap-ms-trail-a {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.ap-ms-change {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0.25rem 0.5rem;
+  color: var(--ap-blue);
+  font-size: 0.875rem;
+}
+
+.ap-ms-change:hover { color: var(--ap-blue-hover); }
+
+.ap-ms-ask {
+  font-size: 1.1875rem;
+  margin-bottom: 0.5rem;
+}
+
+/* Choices: whole rows are the target, so they work as well by thumb. */
+.ap-ms-options {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.ap-ms-option {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--ap-hairline-strong);
+  border-radius: var(--ap-r-md);
+  background: var(--ap-surface);
+  color: var(--ap-ink);
+  transition: border-color var(--ap-dur) var(--ap-ease),
+              background-color var(--ap-dur) var(--ap-ease);
+}
+
+.ap-ms-option:hover {
+  border-color: var(--ap-blue);
+  background: var(--ap-blue-soft);
+}
+
+.ap-ms-option.is-quiet { background: var(--ap-surface-2); }
+.ap-ms-option.is-quiet .ap-ms-option-title { color: var(--ap-ink-2); }
+
+.ap-ms-option-icon {
+  flex: none;
+  font-size: 1.25rem;
+  color: var(--ap-blue);
+}
+
+.ap-ms-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.ap-ms-option-title {
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+
+.ap-ms-option-title .ap-pill {
+  margin-left: 0.375rem;
+  padding: 0.0625rem 0.5rem;
+  font-size: 0.6875rem;
+  vertical-align: 0.1em;
+}
+
+.ap-ms-option-sub {
+  font-size: 0.875rem;
+  color: var(--ap-ink-3);
+  line-height: 1.4;
+}
+
+.ap-ms-option-meta {
+  font-size: 0.75rem;
+  color: var(--ap-ink-4);
+  margin-top: 0.125rem;
+}
+
+.ap-ms-option-go {
+  flex: none;
+  color: var(--ap-ink-4);
+}
+
+/* The category's leading method types, drawn as share bars. */
+.ap-ms-panel {
+  padding: 1rem;
+  margin: 0 0 1.5rem;
+  border-radius: var(--ap-r-md);
+  background: var(--ap-fill);
+}
+
+.ap-ms-result .ap-ms-panel { margin: 1.5rem 0 0; }
+
+.ap-ms-panel-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  margin-bottom: 0.625rem;
+}
+
+.ap-ms-panel-title span {
+  font-weight: 400;
+  color: var(--ap-ink-4);
+}
+
+.ap-ms-bar {
+  display: grid;
+  grid-template-columns: minmax(8rem, 13rem) 1fr 2.75rem;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+  padding: 0.1875rem 0;
+  color: var(--ap-ink-2);
+}
+
+.ap-ms-bar-track {
+  height: 0.5rem;
+  border-radius: var(--ap-r-pill);
+  background: var(--ap-hairline);
+  overflow: hidden;
+}
+
+.ap-ms-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ap-ink-4);
+}
+
+.ap-ms-bar-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-ms-bar.is-on { color: var(--ap-ink); font-weight: 600; }
+.ap-ms-bar.is-on .ap-ms-bar-fill { background: var(--ap-blue); }
+
+.ap-ms-panel-foot {
+  font-size: 0.75rem;
+  color: var(--ap-ink-4);
+  margin: 0.625rem 0 0;
+}
+
+/* The answer. */
+.ap-ms-method + .ap-ms-method {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--ap-hairline);
+}
+
+.ap-ms-method h3 {
+  font-size: 1.375rem;
+  margin-bottom: 0.375rem;
+}
+
+.ap-ms-method-about { margin-bottom: 0.25rem; }
+
+.ap-ms-method-count {
+  font-size: 0.8125rem;
+  color: var(--ap-ink-4);
+}
+
+.ap-ms-fit {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.9375rem;
+  margin-bottom: 0.5rem;
+}
+
+.ap-ms-fit.is-good i { color: var(--ap-green); }
+.ap-ms-fit.is-warn i { color: var(--ap-orange); }
+
+.ap-ms-note {
+  font-size: 0.9375rem;
+  color: var(--ap-ink-2);
+  margin-bottom: 0;
+}
+
+.ap-ms-variant {
+  margin: 1.25rem 0 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--ap-blue);
+  background: var(--ap-blue-soft);
+  border-radius: 0 var(--ap-r-sm) var(--ap-r-sm) 0;
+  font-size: 0.9375rem;
+}
+
+.ap-ms-variant span {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ap-blue);
+  margin-bottom: 0.125rem;
+}
+
+.ap-ms-alts {
+  padding-left: 1.125rem;
+  font-size: 0.9375rem;
+  color: var(--ap-ink-2);
+}
+
+.ap-ms-alts li + li { margin-top: 0.375rem; }
+
+.ap-ms-bar.is-dim { color: var(--ap-ink-4); }
+.ap-ms-bar.is-dim .ap-ms-bar-fill { opacity: 0.5; }
+
+/* Two context panels side by side on the role step. */
+.ap-ms-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.ap-ms-panels .ap-ms-panel { margin: 0; }
+.ap-ms-panels .ap-ms-bar { grid-template-columns: minmax(6rem, 11rem) 1fr 2.75rem; }
+
+/* Keyword cues and tags. */
+.ap-ms-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.375rem;
+}
+
+.ap-ms-chip {
+  display: inline-block;
+  padding: 0.0625rem 0.5rem;
+  border-radius: var(--ap-r-pill);
+  background: var(--ap-fill);
+  color: var(--ap-ink-3);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+
+.ap-ms-chip.is-on { background: var(--ap-blue); color: #fff; }
+.ap-ms-chip.is-type { background: var(--ap-blue-soft); color: var(--ap-blue); }
+.ap-ms-chip.is-role { background: rgba(var(--bs-success-rgb), 0.14); color: var(--ap-green); }
+
+/* "Not sure?" role scoring from a description. */
+.ap-ms-describe {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px dashed var(--ap-hairline-strong);
+  border-radius: var(--ap-r-md);
+}
+
+.ap-ms-describe summary {
+  cursor: pointer;
+  color: var(--ap-blue);
+  font-size: 0.9375rem;
+}
+
+.ap-ms-describe[open] summary { margin-bottom: 0.25rem; }
+
+.ap-ms-score .ap-ms-bar { grid-template-columns: minmax(6rem, 9rem) 1fr 2.75rem; }
+
+.ap-ms-hits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.ap-ms-hits > span:first-child {
+  min-width: 6rem;
+  color: var(--ap-ink-3);
+}
+
+/* Alignment figures under a suggested method. */
+.ap-ms-fit span { flex: 1; }
+
+.ap-ms-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.ap-ms-stats > div {
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--ap-r-sm);
+  background: var(--ap-fill);
+}
+
+.ap-ms-stats dt {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--ap-ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.ap-ms-stats dd {
+  margin: 0;
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ap-ms-stats small {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--ap-ink-3);
+  line-height: 1.35;
+}
+
+/* Explorer. */
+.ap-ms-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+}
+
+.ap-ms-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ap-ink-3);
+}
+
+.ap-ms-pool {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.875rem;
+  color: var(--ap-ink-3);
+}
+
+.ap-ms-specific {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.ap-ms-tag {
+  border: 1px solid var(--ap-hairline-strong);
+  border-radius: var(--ap-r-pill);
+  background: var(--ap-surface);
+  color: var(--ap-ink);
+  padding: 0.25rem 0.75rem;
+  font-size: 0.8125rem;
+  transition: border-color var(--ap-dur) var(--ap-ease), background-color var(--ap-dur) var(--ap-ease);
+}
+
+.ap-ms-tag span {
+  color: var(--ap-ink-4);
+  font-variant-numeric: tabular-nums;
+  margin-left: 0.125rem;
+}
+
+.ap-ms-tag:hover { border-color: var(--ap-blue); }
+
+.ap-ms-tag.is-on {
+  background: var(--ap-blue);
+  border-color: var(--ap-blue);
+  color: #fff;
+}
+
+.ap-ms-tag.is-on span { color: rgba(255, 255, 255, 0.8); }
+
+.ap-ms-more-link {
+  border: 0;
+  background: none;
+  color: var(--ap-blue);
+  font-size: 0.8125rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.ap-ms-articles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ap-ms-articles > li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--ap-hairline);
+}
+
+.ap-ms-articles > li:last-child { border-bottom: 0; }
+
+.ap-ms-articles p { margin: 0; }
+
+.ap-ms-art-title {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.ap-ms-art-meta {
+  font-size: 0.8125rem;
+  color: var(--ap-ink-3);
+  margin-top: 0.125rem !important;
+}
+
+.ap-ms-art-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.375rem !important;
+}
+
+@media (max-width: 575.98px) {
+  .ap-ms-bar,
+  .ap-ms-panels .ap-ms-bar,
+  .ap-ms-score .ap-ms-bar { grid-template-columns: 1fr 2.75rem; }
+  .ap-ms-bar-track { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* -------------------------------------------------------------------------
+   26. Motion preferences
    ---------------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {

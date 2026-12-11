@@ -33,6 +33,7 @@ Then open <http://127.0.0.1:8000/>.
 | `animation.html`         | Agent trips played back over the area                |
 | `stations.html`          | Swap stations, and each one's queue through the day  |
 | `outputs.html`           | The charts a scenario's run produced                 |
+| `methods.html`           | Method type selection: decision tree from the review |
 | `tools.html`             | Other tools: the standalone ones, and the pipeline   |
 | `tools/`                 | Those tools, copied from `Model/utilities`            |
 | `data/`                  | Everything the site displays                         |

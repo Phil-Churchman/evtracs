@@ -273,6 +273,7 @@
       navLink("selection.html", "Scenario selection", page) +
       navLink("scenario.html", "Scenario", page) +
       navLink("global.html", "Global params", page) +
+      navLink("methods.html", 'Method selection <span class="ap-beta">Beta</span>', page) +
       navLink("tools.html", "Other tools", page) +
       "</ul>" +
       '<ul class="navbar-nav ms-md-auto mb-0"><li class="nav-item dropdown">' +
