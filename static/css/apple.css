@@ -2408,6 +2408,13 @@ label.btn { cursor: pointer; }
   margin-top: 0.125rem;
 }
 
+/* What an option leads to: the line to choose by, above the supporting figures. */
+.ap-ms-option-leads {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--ap-ink-2);
+}
+
 .ap-ms-option-go {
   flex: none;
   color: var(--ap-ink-4);

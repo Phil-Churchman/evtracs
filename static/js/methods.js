@@ -392,22 +392,28 @@
 
   // --- Drawing: the steps --------------------------------------------------
 
-  /* A group's strongest link, and the text for an option that leads to it.
-     Groups with no method clearly above their parent say what they do use. */
+  /* What an option leads to, worked out by suggest() itself so that it always
+     agrees with the result: the same method types, in the same order. */
+  function suggestion(label, state, plain) {
+    var result = suggest(state);
+    return '<span class="ap-ms-option-leads"><strong>' + label + (result.thin ? ", from the category" : "") + ":</strong> " +
+      result.methods.map(function (m) {
+        return esc(D.methodName[m.id]) + (plain ? "" : " " + pct(m.branch.share));
+      }).join(", ") + "</span>";
+  }
+
+  /* A group's strongest link, which sets its place in the list. The method
+     type it names stands out against the parent group, but need not be the
+     most used, so it is worded apart from the suggestion. */
   function describeGroup(group, parent) {
-    var all = associations(group, parent);
-    var distinct = all.filter(isDistinctive).sort(byZ);
-    var leading = all.filter(isLeading);
+    var distinct = associations(group, parent).filter(isDistinctive).sort(byZ);
     var meta = plural(group.length, "article") + " &middot; ";
     if (group.length < D.rules.minArticles) {
       meta += "too few to base a suggestion on";
     } else if (distinct.length) {
-      meta += distinct.slice(0, 3).map(link).join(" &middot; ");
+      meta += "stands out for: " + distinct.slice(0, 3).map(link).join(", ");
     } else {
-      meta += "No distinctive method type" +
-        (leading.length ? "; mostly " + leading.map(function (a) {
-          return esc(D.methodName[a.id]) + " " + pct(a.share);
-        }).join(", ") : "");
+      meta += "no method type stands out";
     }
     return {
       z: distinct.length ? distinct[0].z : 0,
@@ -447,15 +453,16 @@
     return (
       stepHead("1", "What is your research question about?",
         "Pick the category whose guiding question is closest to yours. Categories are listed by the strength of " +
-        "their strongest link to a method type. Figures are the share of articles using the method type and, in " +
-        "brackets, how that compares with all " + fmt(D.articles.length) + " articles.") +
+        "their strongest link to a method type. &ldquo;Most used&rdquo; gives the leading method types by share of articles, which " +
+        "the next step narrows. &ldquo;Stands out for&rdquo; gives those used clearly more than in all " +
+        fmt(D.articles.length) + " articles, with the ratio in brackets.") +
       options(items.map(function (x) {
         return optionButton({
           pick: x.cat.id,
           title: x.cat.name,
           sub: x.cat.question,
           badge: x.info.badge,
-          meta: x.info.meta
+          meta: suggestion("Most used", { cat: x.cat }) + x.info.meta
         });
       }).concat(optionButton({
         pick: NO_CATEGORY,
@@ -464,12 +471,14 @@
         quiet: true
       }))) +
       '<h3 class="ap-out-title mt-4">Or start from one of the strongest links</h3>' +
-      '<p class="ap-hint">The sub-categories most strongly associated with a single method type across the whole review.</p>' +
+      '<p class="ap-hint">The sub-categories most strongly associated with a single method type across the whole review. ' +
+        "Figures in brackets compare the sub-category with all articles.</p>" +
       options(shortlist().map(function (x) {
         return optionButton({
           path: x.sub.category + "/" + x.sub.id,
           title: x.sub.name,
-          meta: esc(find(D.categories, x.sub.category).name) + " &middot; " + link(x.best)
+          meta: suggestion("Suggests", { cat: find(D.categories, x.sub.category), sub: x.sub }) +
+            esc(find(D.categories, x.sub.category).name) + " &middot; stands out for: " + link(x.best)
         });
       }))
     );
@@ -483,27 +492,25 @@
         return { sub: s, info: describeGroup(s.articles, cat.articles) };
       })
       .sort(strongestFirst);
-    var leading = associations(cat.articles, D.articles).filter(isLeading);
 
     return (
       stepHead("2", "Which sub-category is closest?",
-        "Listed by the strength of the strongest link to a method type. Figures in brackets compare the sub-category " +
-        "with &ldquo;" + esc(cat.name) + "&rdquo; as a whole.") +
+        "&ldquo;Suggests&rdquo; gives the method types this choice leads to, most used first. &ldquo;Stands out for&rdquo; gives those " +
+        "used clearly more than in &ldquo;" + esc(cat.name) + "&rdquo; as a whole, with the ratio in brackets; they are not always " +
+        "the most used. The sub-categories with the strongest links come first.") +
       options(items.map(function (x) {
         return optionButton({
           pick: x.sub.id,
           title: x.sub.name,
           sub: x.sub.question,
           badge: x.info.badge,
-          meta: x.info.meta
+          meta: suggestion("Suggests", { cat: cat, sub: x.sub }) + x.info.meta
         });
       }).concat(optionButton({
         pick: ALL_SUBS,
         title: "None of these, or not sure",
         sub: "Use the category as a whole",
-        meta: plural(cat.articles.length, "article") + " &middot; mostly " + leading.map(function (a) {
-          return esc(D.methodName[a.id]) + " " + pct(a.share);
-        }).join(", "),
+        meta: suggestion("Suggests", { cat: cat }) + plural(cat.articles.length, "article"),
         quiet: true
       })))
     );
@@ -535,19 +542,22 @@
       stepHead("3 (optional)", "Does your study also involve one of these problem types?",
         "These shift which method types are used within this category" +
         (shifts.some(pointsToEcon) ? ". Those pointing to economic evaluation come first, then the strongest links" : ", strongest link first") +
-        ". Figures in brackets compare articles of that problem type with the category as a whole. " +
+        ". &ldquo;Suggests&rdquo; gives the resulting method types, combined with your earlier answers. &ldquo;Stands out for&rdquo; " +
+        "compares articles of that problem type with the category as a whole. " +
         "In testing, this check raised the share of correct first suggestions from " + pct(test.first[0]) + " to " + pct(test.first[1]) + ".") +
       options(shifts.map(function (x) {
         return optionButton({
           pick: x.problem.id,
           title: x.problem.name,
           badge: strength(x.found[0].z),
-          meta: plural(x.n, "article") + " &middot; " + x.found.map(link).join(" &middot; ")
+          meta: suggestion("Suggests", { cat: state.cat, sub: state.sub, problem: x.problem }, true) +
+            plural(x.n, "article") + " in the category &middot; stands out for: " + x.found.map(link).join(", ")
         });
       }).concat(optionButton({
         pick: ANY_PROBLEM,
         title: "None of these",
         sub: "Show the suggestion without this check",
+        meta: suggestion("Suggests", { cat: state.cat, sub: state.sub }, true),
         quiet: true
       })))
     );
@@ -714,6 +724,11 @@
       '<div class="card-body">' +
       (notices ? '<div class="ap-ms-notice">' + notices + "</div>" : "") +
       testedNote(state) +
+      (picked.length > 1
+        ? '<p class="ap-hint mb-3">Listed by share of articles, highest first' +
+          (result.refined.length ? ", using the larger of the " + (result.useSub ? "sub-category" : "category") + " and problem type shares" : "") +
+          ".</p>"
+        : "") +
       result.methods.map(function (m) { return methodCard(state, result, m); }).join("") +
       (result.also.length
         ? '<h3 class="ap-out-title mt-4">Less common, but distinctive here</h3><ul class="ap-ms-alts">' +
