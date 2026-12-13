@@ -37,8 +37,8 @@
         <h1>Method type selection <span class="ap-beta is-large">Beta</span></h1>
         <p class="ap-lead mt-2">
           Which modelling method suits your EV charging or battery swapping
-          question? Answer three or four questions to narrow the choice from
-          eleven method types to the one or two the literature typically uses.
+          question? Answer two or three questions, starting from your research
+          question, to see which of thirteen method types the literature typically uses.
         </p>
       </header>
 
@@ -78,44 +78,48 @@
         </div>
         <div class="card-body">
           <p>
-            The questions follow the method selection decision tree in
-            <em>Aligning methods to questions: a systematic literature review of
-            approaches for modelling EV charging and battery swapping</em>. The
-            figures come from the review&rsquo;s classification of
-            <strong>7,271 articles</strong> by research question category, by
-            method type (11 types) and by model role.
-          </p>
-          <p>
-            Each article&rsquo;s role was assigned by searching its title,
-            abstract and keywords for 163 weighted keyword cues: the role with
-            the highest score is its primary role, a tie makes it mixed, and another
-            role scoring at least 2 and at least half the primary score is
-            recorded as secondary.
-            Specific methods are the techniques named in the same fields,
-            matched against the review&rsquo;s method terms lookup.
+            The suggestions come from a literature review that classifies
+            <strong>7,271 articles</strong> on EV charging and battery swapping
+            by research question category and sub-category, by 19 problem types
+            and by 13 method types. Each grouping is based on terms found in an
+            article&rsquo;s title, abstract and keywords.
           </p>
           <ol class="ap-pipeline mb-3">
             <li>
               <h3>Research question category</h3>
-              <p>Narrows the choice to the two to four method types used by at
-                least 20% of the category&rsquo;s articles.</p>
+              <p>What the question is about. Each article has one category,
+                and method use is compared with the whole review.</p>
             </li>
             <li>
-              <h3>Role of the model</h3>
-              <p>Prescriptive, strategic, evaluative, predictive or
-                explanatory. Each category is associated with one or two of
-                these.</p>
+              <h3>Sub-category</h3>
+              <p>The narrower question. Across the review this is the best
+                single guide to the method type used. It is compared with its
+                category.</p>
             </li>
             <li>
-              <h3>Deciding criterion</h3>
-              <p>Problem size and non-linearity, the outcome to be assessed, the
-                data available, or the level at which behaviour is explained.</p>
+              <h3>Problem type (optional)</h3>
+              <p>Asked only in the categories where it significantly
+                improved the first suggestion in testing. It adds a method type where that
+                type is clearly more common than in the category as a whole.</p>
             </li>
           </ol>
+          <p>
+            A method type is <strong>suggested</strong> when at least
+            <span data-rule="minShare">25%</span> of articles in the group use
+            it. It is <strong>distinctive</strong> when at least
+            <span data-rule="minDistinctive">10%</span> do, its share is at
+            least <span data-rule="minLift">1.3</span> times that of the wider
+            group, and the difference is unlikely to be chance (z of at least
+            <span data-rule="minZ">1.96</span>). Groups with fewer than
+            <span data-rule="minArticles">20</span> articles are not used. A
+            &ldquo;strong link&rdquo; has a z of at least 3.9, which allows for
+            the number of links tested.
+          </p>
+          <div id="msAccuracy"></div>
           <p class="ap-hint mb-0">
-            The tree reflects how methods are applied in the reviewed
-            literature. It shows which methods are typically used for a given
-            purpose, not which one is necessarily best for a particular study.
+            These are associations in published work. They are overstated where
+            the same terms identify both the question and the method, and they
+            do not show which method is best for a particular study.
           </p>
         </div>
       </div>

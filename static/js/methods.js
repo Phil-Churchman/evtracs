@@ -1,19 +1,22 @@
-/* Method selection page: a step-by-step version of the decision tree in the
- * systematic review "Aligning methods to questions" (Figure 4), driven by the
- * review's own classification of 7,271 articles (data/methods/review.json,
- * built from rq_method_matrices.xlsx by build_methods_data.py).
+/* Method selection page: the logic tree on the 'Method selection tree' sheet of
+ * the literature review workbook, applied to its 7,271 articles in scope.
  *
- *   1. Research question category  - leading method types from the articles
- *   2. Role of the model           - typical roles from the articles' role
- *                                    classification; the same weighted role
- *                                    cues can score a description of the study
- *   3. Deciding criterion          - the Figure 4 branches, each annotated with
- *                                    how many matching articles take it
- *   Result                         - the method type, how well it aligns with
- *                                    the category and role, and the specific
- *                                    methods and articles behind it
+ *   1. Research question category      - compared with all articles in scope
+ *   2. Research question sub-category  - compared with its category
+ *   3. Problem type                    - an optional check, asked only in the
+ *                                        categories where it significantly
+ *                                        improved the first suggestion when
+ *                                        the tree was tested
+ *   Result                             - the method types those choices point to,
+ *                                        the evidence, and the articles behind it
  *
- * The answers so far live in the URL hash (#category/role/answer/...), so a
+ * Every step lists its options strongest association first. Everything said
+ * about the literature comes from data/methods/review.json, which
+ * build_methods_data.py makes from the workbook, including the rule inputs.
+ * Shares, lifts and z scores are worked out here from the articles, so they
+ * can also be given for combinations the workbook does not tabulate.
+ *
+ * The answers live in the URL hash (#category/sub-category[/problem]), so a
  * result can be bookmarked or shared and the back button steps back.
  */
 (function () {
@@ -23,379 +26,44 @@
   var esc = E.escapeHtml;
   var DATA_URL = "data/methods/review.json";
 
-  // Share of a category's articles at which a method type or role counts as
-  // leading or typical - the review's own subgroup threshold.
-  var THRESHOLD = 0.2;
   var PAGE_SIZE = 10;
+  var SHORTLIST = 8;
 
-  // --- Method types --------------------------------------------------------
+  // z at which a single link survives a Bonferroni-style correction across
+  // the ~1,050 cells of 'Method associations', as noted on that sheet.
+  var STRONG_Z = 3.9;
 
-  var METHODS = {
-    opt: {
-      name: "Mathematical optimisation",
-      about: "Exact formulations (linear, mixed-integer, bi-level, robust and stochastic programmes) used to decide where to place infrastructure, when to charge and how to route vehicles."
-    },
-    ml: {
-      name: "Machine learning & AI",
-      about: "Prediction and model-free control: charging demand prediction and reinforcement-learning control."
-    },
-    sim: {
-      name: "Simulation",
-      about: "Models vehicles, charging and power systems under scenarios rather than optimising a single decision: grid impact, renewable integration, fleet and activity-based scenarios."
-    },
-    meta: {
-      name: "Metaheuristics & heuristics",
-      about: "Used where exact optimisation becomes intractable: large or non-convex routing, siting and dispatch problems."
-    },
-    stat: {
-      name: "Statistical & econometric",
-      about: "Drivers of adoption from observed behaviour, and interpretable time-series forecasts of charging demand."
-    },
-    econ: {
-      name: "Economic evaluation",
-      about: "Techno-economic, cost-benefit and life-cycle cost assessment: whether a design is worth the investment."
-    },
-    dc: {
-      name: "Discrete choice & behavioural",
-      about: "Vehicle and charging preferences and willingness to pay, estimated from individual trade-offs."
-    },
-    game: {
-      name: "Game theory & equilibrium",
-      about: "Interactions between drivers, charging operators, utilities and policy makers: network equilibrium siting, pricing and market interactions."
-    },
-    queue: {
-      name: "Stochastic process & queueing",
-      about: "Random arrivals, waiting times and uncertain driving or generation; increasingly paired with reinforcement learning."
-    },
-    spatial: {
-      name: "Spatial & network analysis",
-      about: "GIS-based siting, network coverage and corridor planning, through GIS and flow-based models."
-    },
-    mcda: {
-      name: "Multi-criteria decision analysis",
-      about: "Ranking of sites and technologies against several criteria, often sustainability criteria."
-    }
-  };
-
-  // --- Roles (Section 3.5, Figure 4; definitions come from the workbook) ---
-
-  var ROLE_IDS = ["prescriptive", "strategic", "evaluative", "predictive", "explanatory"];
-
-  var ROLES = {
-    prescriptive: {
-      name: "Prescriptive",
-      icon: "bi-bullseye",
-      short: "Find the best decision",
-      eg: "Siting, fleet and routing, scheduling, grid, renewables, resilience"
-    },
-    strategic: {
-      name: "Strategic",
-      icon: "bi-people",
-      short: "Represent actors who respond to each other's decisions",
-      eg: "Pricing, markets and business models"
-    },
-    evaluative: {
-      name: "Evaluative",
-      icon: "bi-clipboard-check",
-      short: "Assess the performance, cost or ranking of a given design",
-      eg: "Grid impact, renewables, environmental and techno-economic, resilience"
-    },
-    predictive: {
-      name: "Predictive",
-      icon: "bi-graph-up-arrow",
-      short: "Forecast demand or control operations in real time",
-      eg: "Demand and load forecasting, scheduling (real-time control)"
-    },
-    explanatory: {
-      name: "Explanatory",
-      icon: "bi-lightbulb",
-      short: "Identify the drivers of behaviour",
-      eg: "Adoption, user behaviour and policy"
-    }
-  };
-
-  // --- Research question categories (Table 3) ------------------------------
-  //
-  // Article counts, leading method types and typical roles are computed from
-  // the article data; what is written here is the guiding question and the
-  // Section 3.4 subgroup findings, keyed by method type, with the review's
-  // illustrative citations.
-
-  var CATEGORIES = [
-    {
-      id: "renewables",
-      name: "Renewables, microgrids & integrated energy systems",
-      question: "How can EVs and charging/swap stations be integrated with renewables, storage, buildings and multi-energy systems?",
-      notes: {
-        opt: "The subgroup that treats uncertainty most explicitly, through robust, stochastic and distributionally robust formulations. It has moved from single-site scheduling of smart homes and microgrids to multi-energy, multi-actor and multi-stage planning under uncertainty (Li et al., 2021b; Wu et al., 2016; Bu et al., 2027; Pan et al., 2027).",
-        sim: "Evaluative rather than prescriptive: tests how well a configuration performs against variable generation rather than identifying the best one, often with tools such as HOMER (Ekren et al., 2021; Domínguez-Navarro et al., 2019).",
-        ml: "Model-free control that increasingly replaces explicit uncertainty modelling, moving from forecasting accuracy to decision-focused learning with uncertainty quantification (Dorokhova et al., 2021; Armghan et al., 2027).",
-        meta: "Addresses non-convex versions of similar problems, often with a new or hybrid algorithm as part of the contribution (Mozafar et al., 2017; Li et al., 2018)."
-      }
-    },
-    {
-      id: "siting",
-      name: "Charging / swap infrastructure planning & siting",
-      question: "Where, how many and what type of chargers and battery-swap stations should be deployed, and how should they be sized?",
-      notes: {
-        opt: "Facility location models have added uncertainty, staging and new vehicle segments, such as robust multistage siting of swap stations (Wang et al., 2027) and temperature-aware siting for long-haul trucks (Cheng et al., 2027). The choice against metaheuristics is driven more by problem size and non-linearity than by uncertainty.",
-        meta: "Addresses similar problems to optimisation; the choice between them is driven more by problem size and non-linearity than by uncertainty (Sadeghi-Barzani et al., 2014; Zhou et al., 2022)."
-      }
-    },
-    {
-      id: "fleet",
-      name: "Fleet, routing & transport operations",
-      question: "How should electric fleets and transport services be planned, routed and operated, including routing with charge/swap stops and swap-van battery logistics?",
-      notes: {
-        opt: "The trend is from range constraints towards congestion, queueing and uncertainty at the charging step itself (Bruglieri et al., 2027; Davis and Keyvan-Ekbatani, 2027).",
-        meta: "Most-cited for routing with recharging stations and nonlinear charging functions; the choice against exact optimisation is driven by problem size and non-linearity (Schneider et al., 2014; Montoya et al., 2017)."
-      }
-    },
-    {
-      id: "adoption",
-      name: "Adoption, user behaviour & policy",
-      question: "What drives adoption of EVs and charging/swapping services, how do users behave, and which policies work?",
-      notes: {
-        dc: "Estimates individual trade-offs. Almost synonymous with the adoption question; recent studies have shifted from buying a vehicle to choosing services and access (Hidrue et al., 2011; Jensen et al., 2013; Kim et al., 2027).",
-        stat: "Population-level and policy-oriented, focusing on observed rather than stated behaviour. Recent work extends the evidence to emerging markets and two-wheelers (Sierzchula et al., 2014; Wang et al., 2019; Rao et al., 2027)."
-      }
-    },
-    {
-      id: "grid",
-      name: "Grid impact & distribution network",
-      question: "What is the impact of EV charging and swap-station load on power networks and how can it be mitigated?",
-      notes: {
-        opt: "Distinguished by explicit power-flow constraints and convex relaxations (Liu et al., 2013; Richardson et al., 2012).",
-        meta: "Standardised formulations in which the algorithm variant is usually the main contribution (Awasthi et al., 2017; Gampa et al., 2020).",
-        sim: "Descriptive, typically Monte Carlo, assessment of voltage, transformer loading and hosting capacity (Gray and Morsi, 2015; Leou et al., 2014)."
-      }
-    },
-    {
-      id: "scheduling",
-      name: "Charging / swap scheduling & station operations",
-      question: "How should EV charging and swap-station operations be scheduled and coordinated to meet user and system objectives?",
-      notes: {
-        opt: "Prescriptive control of charging and swap-station operations (Moghaddam et al., 2017; Sarker et al., 2015).",
-        ml: "Deep and multi-agent reinforcement learning for real-time control, with safe reinforcement learning emerging to handle grid constraints (Frendo et al., 2020; Tuchnitz et al., 2021; Liao et al., 2027)."
-      }
-    },
-    {
-      id: "demand",
-      name: "Charging / swap demand & load forecasting",
-      question: "How much charging and battery-swap demand will occur, where and when?",
-      notes: {
-        ml: "Short-term forecasts of charging load and sessions at station, regional and network level (Wang et al., 2023; Zhu et al., 2019).",
-        stat: "Interpretable time-series forecasts and distributions of charging sessions (Amini et al., 2016; Lojowska et al., 2012).",
-        sim: "Generates load profiles bottom-up from travel behaviour, demographics and land use; suited to data-poor settings and future scenarios (Dai et al., 2014; Zhang et al., 2020)."
-      }
-    },
-    {
-      id: "pricing",
-      name: "Pricing, markets, business models & supply chains",
-      question: "How should charging and swapping services be priced, traded, monetised and organised along the supply chain (including Battery-as-a-Service)?",
-      notes: {
-        game: "Models the strategic interaction between operators, aggregators, manufacturers, government and users; battery-swapping business models are over-represented and recent work is dominated by Stackelberg formulations (Hu et al., 2016; Hu et al., 2023; Tang et al., 2027).",
-        opt: "Market-facing price-taker or price-maker formulations rather than multi-player games (Gonzalez Vaya and Andersson, 2015; Vagropoulos and Bakirtzis, 2013)."
-      }
-    },
-    {
-      id: "environmental",
-      name: "Environmental, life-cycle & techno-economic assessment",
-      question: "What are the environmental and economic costs and benefits of electrification and of alternative energy-replenishment modes (charging vs swapping)?",
-      notes: {
-        econ: "Relies on monetary metrics, and has shifted towards end-of-life and system design, including battery recycling and degradation-aware planning of electric bus systems (Borlaug et al., 2020; Onat et al., 2016; Binder et al., 2026; Dindar et al., 2026).",
-        sim: "Focuses on life-cycle and operational CO₂ footprints under different electricity mixes (Canals Casals et al., 2016; Hollingsworth et al., 2019)."
-      }
-    },
-    {
-      id: "resilience",
-      name: "Resilience & reliability",
-      question: "How can EVs, charging and swap stations support or withstand disruptions?",
-      notes: {
-        opt: "One of three small and recent subgroups in this category (Gan et al., 2022; Li et al., 2021a).",
-        sim: "One of three small and recent subgroups in this category.",
-        ml: "Heterogeneous (all since 2023) and should be interpreted with caution (Fan et al., 2026; Sridharan et al., 2023)."
-      }
-    }
-  ];
-
+  // Path segments that stand for "no narrower choice".
   var NO_CATEGORY = "other";
-
-  // --- Deciding criteria (Figure 4, step 3) --------------------------------
-  //
-  // Each role asks one question. An option either ends in a `result` or asks
-  // a follow-up `next` question. A result names one or more method types and
-  // the variant of the method the branch points at.
-
-  var CRITERIA = {
-    prescriptive: {
-      ask: "Is an exact formulation tractable at the required size and non-linearity?",
-      hint: "Metaheuristics are used where exact optimisation becomes intractable: large or non-convex routing, siting and dispatch problems. In siting and routing the choice is driven more by problem size and non-linearity than by uncertainty.",
-      options: [
-        {
-          id: "exact",
-          label: "Yes, it can be solved exactly",
-          sub: "A linear, mixed-integer or convex model of manageable size",
-          next: {
-            ask: "Does uncertainty (in demand, prices or generation) materially affect the decision?",
-            hint: "Recent work increasingly extends exact formulations to uncertainty and multi-stage decisions.",
-            options: [
-              {
-                id: "uncertain",
-                label: "Yes, uncertainty matters",
-                sub: "The best decision changes with how demand, prices or generation turn out",
-                result: {
-                  methods: ["opt"],
-                  variant: "Robust or stochastic optimisation (e.g. two-stage stochastic, robust, distributionally robust or chance-constrained programming)",
-                  specific: ["Stochastic programming", "Two-stage stochastic programming", "Stochastic optimisation", "Robust optimisation", "Distributionally robust optimisation (DRO)", "Chance-constrained programming"]
-                }
-              },
-              {
-                id: "certain",
-                label: "No, a deterministic model is enough",
-                sub: "Inputs can be treated as known",
-                result: { methods: ["opt"], variant: "A deterministic formulation (e.g. linear or mixed-integer programming)" }
-              }
-            ]
-          }
-        },
-        {
-          id: "heuristic",
-          label: "No, it is too large or non-convex",
-          sub: "Exact solvers are too slow, or the problem is non-linear",
-          result: { methods: ["meta"], variant: "A metaheuristic or heuristic search (e.g. genetic algorithm, particle swarm, simulated annealing, tabu or large neighbourhood search)" }
-        }
-      ]
-    },
-    strategic: {
-      ask: "Do operators, utilities, government or users respond to each other's decisions?",
-      hint: "Strategic models represent several decision makers, each reacting to the others. Where only one actor decides against a market, the problem is prescriptive.",
-      options: [
-        {
-          id: "interact",
-          label: "Yes, they respond to each other",
-          sub: "e.g. operator sets prices, users choose stations, the operator anticipates this",
-          result: { methods: ["game"], variant: "e.g. Stackelberg (leader-follower) games or network equilibrium models" }
-        },
-        {
-          id: "single",
-          label: "No, one actor decides against given market conditions",
-          sub: "e.g. an aggregator bidding into a market it cannot move much",
-          result: { methods: ["opt"], variant: "A market-facing price-taker or price-maker optimisation rather than a multi-player game" }
-        }
-      ]
-    },
-    evaluative: {
-      ask: "What outcome is to be assessed?",
-      hint: "Evaluative models test how well a given configuration performs rather than identifying the best one.",
-      options: [
-        {
-          id: "performance",
-          label: "Operational or physical performance",
-          sub: "e.g. voltage, transformer loading, hosting capacity, fleet operation",
-          result: { methods: ["sim"], variant: "Scenario or Monte Carlo simulation" }
-        },
-        {
-          id: "waiting",
-          label: "Waiting times under random arrivals",
-          sub: "e.g. queues at charging or swap stations",
-          result: { methods: ["queue"], variant: "Queueing models or stochastic processes (e.g. Markov chains, Poisson arrivals)" }
-        },
-        {
-          id: "costs",
-          label: "Costs, benefits or life-cycle impacts",
-          sub: "e.g. techno-economic case, levelised cost, CO₂ footprint",
-          result: { methods: ["econ"], variant: "Techno-economic, cost-benefit or life-cycle cost assessment" }
-        },
-        {
-          id: "ranking",
-          label: "Ranking of sites or options against several criteria",
-          sub: "e.g. sustainability criteria, GIS layers",
-          result: { methods: ["mcda", "spatial"], variant: "Multi-criteria ranking (e.g. AHP, TOPSIS), typically combined with GIS-based spatial analysis" }
-        }
-      ]
-    },
-    predictive: {
-      ask: "What data are available?",
-      hint: "The choice of predictive method is driven by data availability and the need for interpretability.",
-      options: [
-        {
-          id: "rich",
-          label: "Rich historical data",
-          sub: "e.g. large records of charging sessions or station load",
-          next: {
-            ask: "Is the model to forecast, or to control operations in real time?",
-            options: [
-              {
-                id: "forecast",
-                label: "Forecast",
-                sub: "Predict load or sessions ahead of time",
-                result: { methods: ["ml"], variant: "Supervised learning for short-term forecasts of load and sessions at station, regional or network level" }
-              },
-              {
-                id: "control",
-                label: "Control in real time",
-                sub: "Decide charging or dispatch actions as conditions change",
-                result: {
-                  methods: ["ml"],
-                  variant: "Deep or multi-agent reinforcement learning; safe reinforcement learning where grid constraints apply",
-                  specific: ["Reinforcement learning (RL)", "Deep reinforcement learning (DRL)", "Multi-agent reinforcement learning (MARL)", "Q-learning / deep Q-network (DQN)", "Actor-critic (e.g. SAC, A3C)", "Deep deterministic policy gradient (DDPG)", "Proximal policy optimisation (PPO)"]
-                }
-              }
-            ]
-          }
-        },
-        {
-          id: "limited",
-          label: "Limited data, and interpretability is needed",
-          sub: "e.g. a modest time series, results to be explained to decision makers",
-          result: { methods: ["stat"], variant: "Interpretable time-series forecasting (e.g. ARIMA) and distributions of charging sessions" }
-        },
-        {
-          id: "none",
-          label: "No usage data, or future scenarios",
-          sub: "e.g. a new market, or demand under a future fleet",
-          result: { methods: ["sim"], variant: "Bottom-up simulation of load profiles from travel behaviour, demographics and land use" }
-        }
-      ]
-    },
-    explanatory: {
-      ask: "Are you explaining individual choices or population-level drivers?",
-      hint: "Discrete choice uses stated or revealed choices of individuals; statistical and econometric studies use observed, aggregate behaviour.",
-      options: [
-        {
-          id: "individual",
-          label: "Individual trade-offs",
-          sub: "e.g. willingness to pay, preferences between charging options",
-          result: { methods: ["dc"], variant: "Discrete choice models (e.g. multinomial, mixed or latent class logit) from stated or revealed preferences" }
-        },
-        {
-          id: "population",
-          label: "Population-level drivers and policy",
-          sub: "e.g. which incentives raise adoption across regions",
-          result: { methods: ["stat"], variant: "Regression and econometric analysis of observed behaviour" }
-        }
-      ]
-    }
-  };
+  var ALL_SUBS = "all";
+  var ANY_PROBLEM = "any";
 
   // --- The review's articles -----------------------------------------------
-  //
-  // Loaded once. Each article is unpacked into an object whose role is held
-  // as a set: its primary role, or every tied role for a Mixed article. The
-  // secondary roles are kept apart so they can be counted on request.
 
   var D = null;
 
   function unpack(payload) {
-    var methodIds = payload.methods;
-    var catIds = payload.categories;
-    var roleIds = ROLE_IDS;
+    var methodIds = payload.methods.map(function (m) { return m.id; });
+    var data = {
+      rules: payload.rules,
+      methodIds: methodIds,
+      methodName: {},
+      categories: payload.categories,
+      subs: payload.subcategories,
+      problems: payload.problems,
+      profiles: payload.profiles,
+      accuracy: payload.accuracy,
+      specific: payload.specific.map(function (s) {
+        return { name: s[0], method: methodIds[s[1]] };
+      })
+    };
+    payload.methods.forEach(function (m) { data.methodName[m.id] = m.name; });
 
-    var articles = payload.articles.map(function (row) {
-      var role = row[8];
-      var others = row[9].map(function (i) { return roleIds[i]; });
-      var roles = role >= 0 ? [roleIds[role]] : role === -1 ? others.slice() : [];
+    data.subs.concat(data.problems).forEach(function (group) {
+      group.shared = group.shared.map(function (i) { return methodIds[i]; });
+    });
+
+    data.articles = payload.articles.map(function (row) {
       return {
         title: row[0],
         year: row[1],
@@ -403,207 +71,113 @@
         authors: row[3],
         source: row[4],
         cited: row[5],
-        cat: catIds[row[6]],
+        sub: data.subs[row[6]],
         methods: row[7].map(function (i) { return methodIds[i]; }),
-        primary: role >= 0 ? roleIds[role] : role === -1 ? "mixed" : "unclassified",
-        roles: roles,
-        secondary: role >= 0 ? others : [],
-        specific: row[10]
+        problems: row[8].map(function (i) { return data.problems[i].id; }),
+        specific: row[9]
       };
     });
 
-    var cues = payload.cues.map(function (c) {
-      return { role: roleIds[c[0]], cue: c[1], weight: c[2], articles: c[3] };
+    data.categories.forEach(function (c) {
+      c.articles = data.articles.filter(function (a) { return a.sub.category === c.id; });
     });
-
-    payload.roles.forEach(function (r, i) {
-      ROLES[roleIds[i]].definition = r.definition;
+    data.subs.forEach(function (s) {
+      s.articles = data.articles.filter(function (a) { return a.sub === s; });
     });
-
-    return {
-      articles: articles,
-      cues: cues,
-      settings: payload.roleSettings || {},
-      specific: payload.specific.map(function (s) {
-        return { name: s[0], method: methodIds[s[1]] };
-      }),
-      liftTable: methodRoleLift(articles)
-    };
+    return data;
   }
 
-  /* Method type x primary role lift over all articles, as on the workbook's
-     'Method x role' sheet: count x total / (method total x role total). */
-  function methodRoleLift(articles) {
-    var total = articles.length;
-    var byMethod = {}, byRole = {}, both = {};
-    articles.forEach(function (a) {
-      byRole[a.primary] = (byRole[a.primary] || 0) + 1;
-      a.methods.forEach(function (m) {
-        byMethod[m] = (byMethod[m] || 0) + 1;
-        var key = m + "|" + a.primary;
-        both[key] = (both[key] || 0) + 1;
-      });
-    });
-    return function (method, role) {
-      var n = both[method + "|" + role] || 0;
-      return {
-        count: n,
-        methodTotal: byMethod[method] || 0,
-        share: byMethod[method] ? n / byMethod[method] : 0,
-        lift: byMethod[method] && byRole[role] ? (n * total) / (byMethod[method] * byRole[role]) : 0
-      };
-    };
-  }
-
-  function hasRole(article, role, withSecondary) {
-    return article.roles.indexOf(role) >= 0 ||
-      (withSecondary && article.secondary.indexOf(role) >= 0);
-  }
-
-  function inCategory(cat) {
-    return D.articles.filter(function (a) {
-      return !cat || a.cat === cat.id;
-    });
-  }
-
-  function inCategoryRole(cat, role, withSecondary) {
-    return inCategory(cat).filter(function (a) {
-      return !role || hasRole(a, role, withSecondary);
-    });
-  }
-
-  function usesAny(article, methods) {
-    for (var i = 0; i < methods.length; i++) {
-      if (article.methods.indexOf(methods[i]) >= 0) {
-        return true;
+  function find(list, id) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        return list[i];
       }
     }
-    return false;
+    return null;
   }
 
-  /* Method type shares within a set of articles, largest first. */
-  function methodShares(articles) {
+  function subsOf(cat) {
+    return D.subs.filter(function (s) { return s.category === cat.id; });
+  }
+
+  function withProblem(articles, problem) {
+    return articles.filter(function (a) { return a.problems.indexOf(problem.id) >= 0; });
+  }
+
+  /* 'Other / general' holds the articles no sub-category term matched. It is a
+     remainder rather than a question someone could be asking. */
+  function isRemainder(sub) {
+    return sub.id === "other-general";
+  }
+
+  // --- Associations --------------------------------------------------------
+
+  function countMethods(articles) {
     var counts = {};
+    D.methodIds.forEach(function (m) { counts[m] = 0; });
     articles.forEach(function (a) {
-      a.methods.forEach(function (m) {
-        counts[m] = (counts[m] || 0) + 1;
-      });
+      a.methods.forEach(function (m) { counts[m] += 1; });
     });
-    return Object.keys(counts)
-      .map(function (m) {
-        return { id: m, count: counts[m], share: counts[m] / articles.length };
-      })
-      .sort(function (x, y) { return y.count - x.count; });
+    return counts;
   }
 
-  function roleShares(articles) {
-    return ROLE_IDS.map(function (r) {
-      var n = articles.filter(function (a) { return hasRole(a, r, false); }).length;
-      return { id: r, count: n, share: articles.length ? n / articles.length : 0 };
+  /* How each method type's use in a group compares with the parent group it
+     is part of: share, lift (share / parent share) and z, the adjusted
+     standardised residual the workbook uses. Highest share first. */
+  function associations(group, parent) {
+    var here = countMethods(group);
+    var there = countMethods(parent);
+    var n = group.length;
+    var N = parent.length;
+    return D.methodIds.map(function (m) {
+      var p = N ? there[m] / N : 0;
+      var share = n ? here[m] / n : 0;
+      var spread = Math.sqrt(n * p * (1 - p) * (1 - n / N));
+      return {
+        id: m,
+        n: n,
+        count: here[m],
+        share: share,
+        parentShare: p,
+        lift: p ? share / p : 0,
+        z: spread > 0 ? (here[m] - n * p) / spread : 0
+      };
+    }).sort(function (x, y) { return y.share - x.share; });
+  }
+
+  /* Column D of the tree: method types in common use at this branch. */
+  function isLeading(a) {
+    return a.n >= D.rules.minArticles && a.share >= D.rules.minShare;
+  }
+
+  /* Column E: clearly more common here than in the parent. */
+  function isDistinctive(a) {
+    return a.n >= D.rules.minArticles && a.share >= D.rules.minDistinctive &&
+      a.lift >= D.rules.minLift && a.z >= D.rules.minZ;
+  }
+
+  function byZ(x, y) {
+    return y.z - x.z;
+  }
+
+  /* Column F: the method types a problem type points to within a category.
+     The combination must also say more than the problem type does alone. */
+  function refinements(parent, problem) {
+    var overall = {};
+    associations(withProblem(D.articles, problem), D.articles).forEach(function (a) {
+      overall[a.id] = a.share;
     });
-  }
-
-  function leading(cat) {
-    return methodShares(inCategory(cat)).filter(function (m) {
-      return m.share >= THRESHOLD;
-    });
-  }
-
-  function typicalRoles(cat) {
-    return roleShares(inCategory(cat))
-      .filter(function (r) { return r.share >= THRESHOLD; })
-      .sort(function (x, y) { return y.count - x.count; })
-      .map(function (r) { return r.id; });
-  }
-
-  /* Every method type a criterion option can end in. */
-  function optionMethods(opt) {
-    if (opt.result) {
-      return opt.result.methods;
-    }
-    var all = [];
-    opt.next.options.forEach(function (o) {
-      optionMethods(o).forEach(function (m) {
-        if (all.indexOf(m) < 0) {
-          all.push(m);
-        }
-      });
-    });
-    return all;
-  }
-
-  // --- Scoring a description with the role cues ----------------------------
-  //
-  // The rule the workbook applies to every article: each cue found (case-
-  // insensitive, partial words match) adds its weight to its role; the top
-  // score is the primary role, a tie is Mixed, and another role is secondary
-  // when it reaches both the minimum score and a share of the primary.
-
-  function scoreText(textValue) {
-    var lower = String(textValue || "").toLowerCase();
-    var scores = {}, hits = {};
-    ROLE_IDS.forEach(function (r) {
-      scores[r] = 0;
-      hits[r] = [];
-    });
-    if (!lower.trim()) {
-      return null;
-    }
-    D.cues.forEach(function (c) {
-      if (lower.indexOf(c.cue) >= 0) {
-        scores[c.role] += c.weight;
-        hits[c.role].push(c.cue);
-      }
-    });
-    var top = Math.max.apply(null, ROLE_IDS.map(function (r) { return scores[r]; }));
-    var leaders = ROLE_IDS.filter(function (r) { return top > 0 && scores[r] === top; });
-    var minScore = D.settings.secondaryMin || 2;
-    var minShare = D.settings.secondaryShare || 0.5;
-    var secondary = leaders.length === 1
-      ? ROLE_IDS.filter(function (r) {
-          return r !== leaders[0] && scores[r] >= minScore && scores[r] >= minShare * top;
-        })
-      : [];
-    return { scores: scores, hits: hits, top: top, leaders: leaders, secondary: secondary };
-  }
-
-  // --- Small helpers -------------------------------------------------------
-
-  function category(id) {
-    for (var i = 0; i < CATEGORIES.length; i++) {
-      if (CATEGORIES[i].id === id) {
-        return CATEGORIES[i];
-      }
-    }
-    return null;
-  }
-
-  function option(question, id) {
-    for (var i = 0; i < question.options.length; i++) {
-      if (question.options[i].id === id) {
-        return question.options[i];
-      }
-    }
-    return null;
-  }
-
-  function fmt(n) {
-    return n.toLocaleString("en-GB");
-  }
-
-  function pct(share) {
-    return Math.round(share * 100) + "%";
-  }
-
-  function methodList(ids) {
-    return ids.map(function (m) { return METHODS[m].name; }).join(" and ");
+    return associations(withProblem(parent, problem), parent).filter(function (a) {
+      return isLeading(a) && isDistinctive(a) &&
+        a.share > overall[a.id];
+    }).sort(byZ);
   }
 
   // --- State ---------------------------------------------------------------
   //
-  // The path is [category, role, answer, answer, ...]. Walking it from the
-  // start both validates it and collects what each step needs to draw, so a
-  // hand-edited or stale hash simply stops at the last step that made sense.
+  // The path is [category, sub-category], with a problem type after it in the
+  // categories that check it, or just [other] when no category fits. Walking it validates it, so a stale or hand-edited hash
+  // simply stops at the last step that made sense.
 
   var revealResult = false;
 
@@ -613,7 +187,11 @@
 
   function readPath() {
     var raw = window.location.hash.replace(/^#/, "");
-    return raw ? raw.split("/").map(decodeURIComponent) : [];
+    try {
+      return raw ? raw.split("/").map(decodeURIComponent) : [];
+    } catch (error) {
+      return [];
+    }
   }
 
   function writePath(path) {
@@ -628,42 +206,126 @@
   }
 
   function walk(path) {
-    var state = { steps: [], current: null, result: null, cat: null, role: null };
+    var state = { steps: [], current: "category", cat: null, sub: null, problem: null };
+    var rest = path.slice(1);
 
-    var catId = path[0];
-    var cat = catId === NO_CATEGORY ? null : category(catId);
-    if (!catId || (!cat && catId !== NO_CATEGORY)) {
-      state.current = { kind: "category" };
+    if (path[0] === NO_CATEGORY) {
+      state.steps.push({ label: "Research question category", answer: "None of these fits" });
+      state.current = "result";
       return state;
     }
-    state.cat = cat;
+    state.cat = find(D.categories, path[0]);
+    if (!state.cat) {
+      return state;
+    }
+    state.steps.push({ label: "Research question category", answer: state.cat.name });
+
+    state.current = "sub";
+    var subId = rest.shift();
+    // Sub-category ids repeat across categories ("other-general"), so look
+    // only within this one.
+    state.sub = find(subsOf(state.cat), subId);
+    if (!state.sub && subId !== ALL_SUBS) {
+      return state;
+    }
     state.steps.push({
-      label: "Research question",
-      answer: cat ? cat.name : "None of these categories fits"
+      label: "Sub-category",
+      answer: state.sub ? state.sub.name : "The category as a whole"
     });
 
-    var roleId = path[1];
-    if (!roleId || !ROLES[roleId]) {
-      state.current = { kind: "role" };
+    if (!state.cat.check) {
+      state.current = "result";
       return state;
     }
-    state.role = roleId;
-    state.steps.push({ label: "Role of the model", answer: ROLES[roleId].name });
 
-    var question = CRITERIA[roleId];
-    for (var i = 2; ; i++) {
-      var picked = path[i] ? option(question, path[i]) : null;
-      if (!picked) {
-        state.current = { kind: "criterion", question: question };
-        return state;
-      }
-      state.steps.push({ label: question.ask, answer: picked.label });
-      if (picked.result) {
-        state.result = picked.result;
-        return state;
-      }
-      question = picked.next;
+    state.current = "problem";
+    var problemId = rest.shift();
+    state.problem = find(D.problems, problemId);
+    if (!state.problem && problemId !== ANY_PROBLEM) {
+      return state;
     }
+    state.steps.push({
+      label: "Problem type",
+      answer: state.problem ? state.problem.name : "None of these"
+    });
+    state.current = "result";
+    return state;
+  }
+
+  /* What the tree suggests for a set of answers.
+     - Method types leading at the branch (the category when the sub-category
+       has too few articles), plus any the problem type points to.
+     - Ordered by the largest share behind each one.
+     - Distinctive types that are not common enough to lead are kept apart. */
+  function suggest(state) {
+    var catArticles = state.cat ? state.cat.articles : D.articles;
+    var thin = Boolean(state.sub) && state.sub.articles.length < D.rules.minArticles;
+    var useSub = Boolean(state.sub) && !thin;
+    var base = useSub ? state.sub.articles : catArticles;
+    var parent = useSub ? catArticles : D.articles;
+    var branch = associations(base, parent);
+    var refined = state.problem ? refinements(catArticles, state.problem) : [];
+
+    var picks = {};
+    function pick(a) {
+      picks[a.id] = picks[a.id] || { id: a.id, weight: 0, branch: null, refined: null };
+      picks[a.id].weight = Math.max(picks[a.id].weight, a.share);
+      return picks[a.id];
+    }
+    branch.filter(isLeading).forEach(pick);
+    refined.forEach(function (a) { pick(a).refined = a; });
+    branch.forEach(function (a) {
+      if (picks[a.id]) {
+        picks[a.id].branch = a;
+      }
+    });
+
+    return {
+      thin: thin,
+      useSub: useSub,
+      base: base,
+      branch: branch,
+      refined: refined,
+      methods: Object.keys(picks)
+        .map(function (m) { return picks[m]; })
+        .sort(function (x, y) { return y.weight - x.weight; }),
+      also: branch.filter(function (a) {
+        return isDistinctive(a) && !picks[a.id];
+      }).sort(byZ)
+    };
+  }
+
+  // --- Small helpers -------------------------------------------------------
+
+  function fmt(n) {
+    return n.toLocaleString("en-GB");
+  }
+
+  function pct(share) {
+    return Math.round(share * 100) + "%";
+  }
+
+  function times(lift) {
+    return lift.toFixed(1) + "&times;";
+  }
+
+  function plural(n, word) {
+    return fmt(n) + " " + word + (n === 1 ? "" : "s");
+  }
+
+  function names(ids) {
+    return ids.map(function (m) { return D.methodName[m]; }).join(", ");
+  }
+
+  /* "Economic evaluation 49% (3.1x)", already escaped. */
+  function link(a) {
+    return esc(D.methodName[a.id]) + " " + pct(a.share) + " (" + times(a.lift) + ")";
+  }
+
+  function strength(z) {
+    return z >= STRONG_Z
+      ? { text: "Strong link", cls: "is-info" }
+      : { text: "Moderate link", cls: "" };
   }
 
   // --- Drawing: shared pieces ----------------------------------------------
@@ -675,320 +337,397 @@
           "<li>" +
           '<div class="ap-ms-trail-text"><span class="ap-ms-trail-q">' + esc(step.label) +
           '</span><span class="ap-ms-trail-a">' + esc(step.answer) + "</span></div>" +
-          '<button type="button" class="ap-ms-change" data-back="' + index + '">Change</button>' +
+          '<button type="button" class="ap-ms-change" data-back="' + index +
+          '" aria-label="Change ' + esc(step.label.toLowerCase()) + '">Change</button>' +
           "</li>"
         );
       })
       .join("");
   }
 
-  function optionButton(id, title, sub, extra) {
-    extra = extra || {};
+  /* `pick` is added to the path so far; `path` replaces it. `meta` is HTML. */
+  function optionButton(spec) {
     return (
-      '<button type="button" class="ap-ms-option' + (extra.cls ? " " + extra.cls : "") +
-      '" data-pick="' + esc(id) + '">' +
-      (extra.icon ? '<i class="bi ' + extra.icon + ' ap-ms-option-icon"></i>' : "") +
-      '<span class="ap-ms-option-body"><span class="ap-ms-option-title">' + esc(title) +
-      (extra.badge ? ' <span class="ap-pill ' + (extra.badgeCls == null ? "is-info" : extra.badgeCls) + '">' + esc(extra.badge) + "</span>" : "") +
+      '<button type="button" class="ap-ms-option' + (spec.quiet ? " is-quiet" : "") + '" ' +
+      (spec.path ? 'data-path="' + esc(spec.path) + '"' : 'data-pick="' + esc(spec.pick) + '"') + ">" +
+      '<span class="ap-ms-option-body"><span class="ap-ms-option-title">' + esc(spec.title) +
+      (spec.badge ? ' <span class="ap-pill ' + spec.badge.cls + '">' + esc(spec.badge.text) + "</span>" : "") +
       "</span>" +
-      (sub ? '<span class="ap-ms-option-sub">' + esc(sub) + "</span>" : "") +
-      (extra.meta ? '<span class="ap-ms-option-meta">' + extra.meta + "</span>" : "") +
-      (extra.after || "") +
+      (spec.sub ? '<span class="ap-ms-option-sub">' + esc(spec.sub) + "</span>" : "") +
+      (spec.meta ? '<span class="ap-ms-option-meta">' + spec.meta + "</span>" : "") +
       '</span><i class="bi bi-chevron-right ap-ms-option-go"></i></button>'
     );
   }
 
+  function options(buttons) {
+    return '<div class="ap-ms-options">' + buttons.join("") + "</div>";
+  }
+
   function stepHead(number, title, hint) {
     return (
-      '<p class="ap-eyebrow mb-1">Step ' + number + "</p>" +
+      '<p class="ap-eyebrow mb-1">Step ' + esc(number) + "</p>" +
       '<h2 class="ap-ms-ask">' + esc(title) + "</h2>" +
-      (hint ? '<p class="ap-hint">' + hint + "</p>" : "")
+      '<p class="ap-hint">' + hint + "</p>"
     );
   }
 
-  /* Horizontal share bars. `rows` are {label, share, count, on}. */
-  function bars(title, total, rows, foot) {
+  /* Horizontal share bars for a list of associations. */
+  function bars(title, total, rows, isOn, foot) {
     return (
       '<div class="ap-ms-panel">' +
-      '<p class="ap-ms-panel-title">' + esc(title) + " <span>" + fmt(total) + " articles</span></p>" +
-      rows.map(function (r) {
+      '<p class="ap-ms-panel-title">' + esc(title) + " <span>" + plural(total, "article") + "</span></p>" +
+      rows.map(function (a) {
         return (
-          '<div class="ap-ms-bar' + (r.on ? " is-on" : "") + (r.dim ? " is-dim" : "") + '">' +
-          '<span class="ap-ms-bar-name">' + esc(r.label) + "</span>" +
+          '<div class="ap-ms-bar' + (isOn(a) ? " is-on" : "") + '">' +
+          '<span class="ap-ms-bar-name">' + esc(D.methodName[a.id]) + "</span>" +
           '<span class="ap-ms-bar-track"><span class="ap-ms-bar-fill" style="width:' +
-          Math.max(0.5, r.share * 100).toFixed(1) + '%"></span></span>' +
-          '<span class="ap-ms-bar-value" title="' + fmt(r.count) + ' articles">' + pct(r.share) + "</span></div>"
+          Math.max(0.5, a.share * 100).toFixed(1) + '%"></span></span>' +
+          '<span class="ap-ms-bar-value" title="' + plural(a.count, "article") + '">' + pct(a.share) + "</span></div>"
         );
       }).join("") +
-      (foot ? '<p class="ap-ms-panel-foot">' + foot + "</p>" : "") +
+      '<p class="ap-ms-panel-foot">' + foot + "</p>" +
       "</div>"
     );
-  }
-
-  function cueChips(role, limit) {
-    return D.cues
-      .filter(function (c) { return c.role === role && c.weight >= 2; })
-      .sort(function (x, y) { return y.articles - x.articles; })
-      .slice(0, limit)
-      .map(function (c) { return '<span class="ap-ms-chip">' + esc(c.cue) + "</span>"; })
-      .join("");
   }
 
   // --- Drawing: the steps --------------------------------------------------
 
+  /* A group's strongest link, and the text for an option that leads to it.
+     Groups with no method clearly above their parent say what they do use. */
+  function describeGroup(group, parent) {
+    var all = associations(group, parent);
+    var distinct = all.filter(isDistinctive).sort(byZ);
+    var leading = all.filter(isLeading);
+    var meta = plural(group.length, "article") + " &middot; ";
+    if (group.length < D.rules.minArticles) {
+      meta += "too few to base a suggestion on";
+    } else if (distinct.length) {
+      meta += distinct.slice(0, 3).map(link).join(" &middot; ");
+    } else {
+      meta += "No distinctive method type" +
+        (leading.length ? "; mostly " + leading.map(function (a) {
+          return esc(D.methodName[a.id]) + " " + pct(a.share);
+        }).join(", ") : "");
+    }
+    return {
+      z: distinct.length ? distinct[0].z : 0,
+      size: group.length,
+      badge: distinct.length ? strength(distinct[0].z) : null,
+      meta: meta
+    };
+  }
+
+  function strongestFirst(x, y) {
+    return y.info.z - x.info.z || y.info.size - x.info.size;
+  }
+
+  /* The sub-categories that best single out a method type anywhere in the
+     review: one link each, compared with all articles in scope. */
+  function shortlist() {
+    return D.subs
+      .filter(function (s) { return !isRemainder(s); })
+      .map(function (s) {
+        return {
+          sub: s,
+          best: associations(s.articles, D.articles).filter(function (a) {
+            return isLeading(a) && isDistinctive(a);
+          }).sort(byZ)[0]
+        };
+      })
+      .filter(function (x) { return x.best; })
+      .sort(function (x, y) { return y.best.z - x.best.z; })
+      .slice(0, SHORTLIST);
+  }
+
   function drawCategory() {
+    var items = D.categories.map(function (c) {
+      return { cat: c, info: describeGroup(c.articles, D.articles) };
+    }).sort(strongestFirst);
+
     return (
-      stepHead(1, "What is your research question about?",
-        "Pick the category whose guiding question is closest to yours. Battery swapping is not a category of its own: it runs through several of them.") +
-      '<div class="ap-ms-options">' +
-      CATEGORIES.map(function (cat) {
-        var roles = typicalRoles(cat).map(function (r) { return ROLES[r].name.toLowerCase(); });
-        return optionButton(cat.id, cat.name, cat.question, {
-          meta: fmt(inCategory(cat).length) + " articles &middot; " +
-            leading(cat).map(function (m) {
-              return esc(METHODS[m.id].name) + " " + pct(m.share);
-            }).join(" &middot; ") +
-            '<br>Mostly ' + esc(roles.join(" or ")) + " models"
+      stepHead("1", "What is your research question about?",
+        "Pick the category whose guiding question is closest to yours. Categories are listed by the strength of " +
+        "their strongest link to a method type. Figures are the share of articles using the method type and, in " +
+        "brackets, how that compares with all " + fmt(D.articles.length) + " articles.") +
+      options(items.map(function (x) {
+        return optionButton({
+          pick: x.cat.id,
+          title: x.cat.name,
+          sub: x.cat.question,
+          badge: x.info.badge,
+          meta: x.info.meta
         });
-      }).join("") +
-      optionButton(NO_CATEGORY, "None of these fits", "Go straight to the role of the model, without a category to narrow the choice", { cls: "is-quiet" }) +
-      "</div>"
-    );
-  }
-
-  function drawRole(cat) {
-    var arts = inCategory(cat);
-    var shares = roleShares(arts);
-    var typical = cat ? typicalRoles(cat) : [];
-    var ordered = typical.concat(ROLE_IDS.filter(function (r) {
-      return typical.indexOf(r) < 0;
-    }));
-    var shareOf = {};
-    shares.forEach(function (s) { shareOf[s.id] = s; });
-
-    var hint = cat
-      ? "Roles marked typical are taken by at least 20% of this category&rsquo;s articles in the review&rsquo;s keyword-based role classification. The others remain open if your study is unusual."
-      : "Without a category, every role is open.";
-
-    var context = cat
-      ? '<div class="ap-ms-panels">' +
-        bars("Leading method types in this category", arts.length,
-          leading(cat).map(function (m) {
-            return { label: METHODS[m.id].name, share: m.share, count: m.count };
-          }),
-          "Share of the category&rsquo;s articles using each method type (types used by at least 20%). An article can use several.") +
-        bars("Model roles in this category", arts.length,
-          shares.slice().sort(function (x, y) { return y.count - x.count; }).map(function (s) {
-            return { label: ROLES[s.id].name, share: s.share, count: s.count, dim: s.share < THRESHOLD };
-          }),
-          "Articles whose primary or tied role this is.") +
-        "</div>"
-      : "";
-
-    return (
-      context +
-      stepHead(2, "What role is the model to play?", hint) +
-      describeBox() +
-      '<div class="ap-ms-options">' +
-      ordered.map(function (id) {
-        var role = ROLES[id];
-        var isTypical = typical.indexOf(id) >= 0;
-        var s = shareOf[id];
-        return optionButton(id, role.name, role.definition || role.short, {
-          icon: role.icon,
-          badge: cat ? (isTypical ? "Typical · " : "") + pct(s.share) + " of articles" : fmt(s.count) + " articles",
-          badgeCls: isTypical ? "is-info" : "",
-          meta: "e.g. " + esc(role.eg),
-          after: '<span class="ap-ms-chips" aria-label="Keyword cues">' + cueChips(id, 6) + "</span>",
-          cls: cat && !isTypical ? "is-quiet" : ""
+      }).concat(optionButton({
+        pick: NO_CATEGORY,
+        title: "None of these fits",
+        sub: "Show the method types most used across the whole review",
+        quiet: true
+      }))) +
+      '<h3 class="ap-out-title mt-4">Or start from one of the strongest links</h3>' +
+      '<p class="ap-hint">The sub-categories most strongly associated with a single method type across the whole review.</p>' +
+      options(shortlist().map(function (x) {
+        return optionButton({
+          path: x.sub.category + "/" + x.sub.id,
+          title: x.sub.name,
+          meta: esc(find(D.categories, x.sub.category).name) + " &middot; " + link(x.best)
         });
-      }).join("") +
-      "</div>"
+      }))
     );
   }
 
-  /* "Not sure?" - score the user's own words with the review's role cues. */
-  function describeBox() {
+  function drawSub(state) {
+    var cat = state.cat;
+    var items = subsOf(cat)
+      .filter(function (s) { return !isRemainder(s); })
+      .map(function (s) {
+        return { sub: s, info: describeGroup(s.articles, cat.articles) };
+      })
+      .sort(strongestFirst);
+    var leading = associations(cat.articles, D.articles).filter(isLeading);
+
     return (
-      '<details class="ap-ms-describe" id="msDescribe">' +
-      '<summary><i class="bi bi-magic"></i> Not sure? Describe your study and match it against the role keywords</summary>' +
-      '<p class="ap-hint mt-2">Paste an aim, abstract or a few sentences. Each phrase is checked against the ' +
-      D.cues.length + ' weighted keyword cues the review used to assign a role to every article, the same way.</p>' +
-      '<textarea class="form-control" id="msDescribeText" rows="4" placeholder="e.g. We formulate a mixed-integer linear programming model to minimise the total cost of locating battery swap stations&hellip;"></textarea>' +
-      '<div id="msDescribeOut" class="mt-3"></div>' +
-      "</details>"
+      stepHead("2", "Which sub-category is closest?",
+        "Listed by the strength of the strongest link to a method type. Figures in brackets compare the sub-category " +
+        "with &ldquo;" + esc(cat.name) + "&rdquo; as a whole.") +
+      options(items.map(function (x) {
+        return optionButton({
+          pick: x.sub.id,
+          title: x.sub.name,
+          sub: x.sub.question,
+          badge: x.info.badge,
+          meta: x.info.meta
+        });
+      }).concat(optionButton({
+        pick: ALL_SUBS,
+        title: "None of these, or not sure",
+        sub: "Use the category as a whole",
+        meta: plural(cat.articles.length, "article") + " &middot; mostly " + leading.map(function (a) {
+          return esc(D.methodName[a.id]) + " " + pct(a.share);
+        }).join(", "),
+        quiet: true
+      })))
     );
   }
 
-  function drawScore(result) {
-    if (!result) {
-      return "";
+  /* Economic evaluation is the method type the check helps most with, so the
+     tree lists the problem types that point to it first. Problem types that do
+     not significantly shift method use here are not offered. */
+  function drawProblem(state) {
+    var parent = state.cat.articles;
+    var test = D.accuracy.categories[state.cat.id];
+    var shifts = [];
+
+    function pointsToEcon(x) {
+      return x.found.some(function (a) { return a.id === "econ"; }) ? 1 : 0;
     }
-    if (!result.top) {
-      return '<p class="ap-hint mb-0">No role keywords found yet. Try naming the technique, the objective or the data you will use.</p>';
-    }
-    var rows = ROLE_IDS.map(function (r) {
-      return {
-        label: ROLES[r].name,
-        share: result.scores[r] / result.top,
-        count: result.scores[r],
-        on: result.leaders.indexOf(r) >= 0
-      };
-    }).sort(function (x, y) { return y.count - x.count; });
 
-    var verdict = result.leaders.length === 1
-      ? "Suggested role: <strong>" + esc(ROLES[result.leaders[0]].name) + "</strong>" +
-        (result.secondary.length
-          ? ", with a secondary " + esc(result.secondary.map(function (r) { return ROLES[r].name.toLowerCase(); }).join(" and ")) + " role"
-          : "")
-      : "Tied between " + esc(result.leaders.map(function (r) { return ROLES[r].name.toLowerCase(); }).join(" and ")) + ": the review would classify this as Mixed";
+    D.problems.forEach(function (p) {
+      var found = refinements(parent, p);
+      if (found.length) {
+        shifts.push({ problem: p, n: found[0].n, found: found });
+      }
+    });
+    shifts.sort(function (x, y) {
+      return pointsToEcon(y) - pointsToEcon(x) || y.found[0].z - x.found[0].z;
+    });
 
     return (
-      '<div class="ap-ms-score">' +
-      rows.map(function (r) {
-        return (
-          '<div class="ap-ms-bar' + (r.on ? " is-on" : "") + '">' +
-          '<span class="ap-ms-bar-name">' + esc(r.label) + "</span>" +
-          '<span class="ap-ms-bar-track"><span class="ap-ms-bar-fill" style="width:' + (r.share * 100).toFixed(1) + '%"></span></span>' +
-          '<span class="ap-ms-bar-value">' + r.count + "</span></div>"
-        );
-      }).join("") +
-      '<p class="mt-2 mb-2">' + verdict + ".</p>" +
-      ROLE_IDS.filter(function (r) { return result.hits[r].length; }).map(function (r) {
-        return '<p class="ap-ms-hits"><span>' + esc(ROLES[r].name) + "</span>" +
-          result.hits[r].map(function (h) { return '<span class="ap-ms-chip">' + esc(h) + "</span>"; }).join("") + "</p>";
-      }).join("") +
-      '<div class="d-flex flex-wrap gap-2 mt-2">' +
-      result.leaders.map(function (r) {
-        return '<button type="button" class="btn btn-sm btn-primary" data-pick="' + r + '">Use ' + esc(ROLES[r].name.toLowerCase()) + "</button>";
-      }).join("") +
-      "</div></div>"
-    );
-  }
-
-  function drawCriterion(state, question, number) {
-    var pool = inCategoryRole(state.cat, state.role, false);
-    var where = (state.cat ? "this category&rsquo;s " : "") + esc(ROLES[state.role].name.toLowerCase()) + " articles";
-    return (
-      stepHead(number, question.ask, question.hint ? esc(question.hint) : "") +
-      '<div class="ap-ms-options">' +
-      question.options.map(function (opt) {
-        var methods = optionMethods(opt);
-        var n = pool.filter(function (a) { return usesAny(a, methods); }).length;
-        return optionButton(opt.id, opt.label, opt.sub, {
-          meta: esc(methodList(methods)) + " &middot; " + fmt(n) + " of " + fmt(pool.length) + " " + where +
-            (pool.length ? " (" + pct(n / pool.length) + ")" : "")
+      stepHead("3 (optional)", "Does your study also involve one of these problem types?",
+        "These shift which method types are used within this category" +
+        (shifts.some(pointsToEcon) ? ". Those pointing to economic evaluation come first, then the strongest links" : ", strongest link first") +
+        ". Figures in brackets compare articles of that problem type with the category as a whole. " +
+        "In testing, this check raised the share of correct first suggestions from " + pct(test.first[0]) + " to " + pct(test.first[1]) + ".") +
+      options(shifts.map(function (x) {
+        return optionButton({
+          pick: x.problem.id,
+          title: x.problem.name,
+          badge: strength(x.found[0].z),
+          meta: plural(x.n, "article") + " &middot; " + x.found.map(link).join(" &middot; ")
         });
-      }).join("") +
-      "</div>"
+      }).concat(optionButton({
+        pick: ANY_PROBLEM,
+        title: "None of these",
+        sub: "Show the suggestion without this check",
+        quiet: true
+      })))
     );
   }
 
   // --- Drawing: the result -------------------------------------------------
 
-  function drawResult(state) {
-    var cat = state.cat;
-    var result = state.result;
-    var role = state.role;
-    var pool = inCategoryRole(cat, role, false);
-    var shares = methodShares(pool);
-    var shareOf = {};
-    shares.forEach(function (s) { shareOf[s.id] = s; });
-    var catShares = {};
-    methodShares(inCategory(cat)).forEach(function (s) { catShares[s.id] = s; });
-    var roleName = ROLES[role].name.toLowerCase();
-    var poolLabel = (cat ? cat.name.toLowerCase() + " " : "") + roleName + " articles";
+  function stat(label, share, detail) {
+    return "<div><dt>" + esc(label) + "</dt><dd>" + share + "<small>" + detail + "</small></dd></div>";
+  }
 
-    var cards = result.methods.map(function (id) {
-      var m = METHODS[id];
-      var here = shareOf[id] || { count: 0, share: 0 };
-      var inCat = catShares[id] || { count: 0, share: 0 };
-      var align = D.liftTable(id, role);
-
-      var fit;
-      if (here.share >= THRESHOLD) {
-        fit = '<p class="ap-ms-fit is-good"><i class="bi bi-check-circle"></i><span>Well aligned: used by <strong>' +
-          pct(here.share) + "</strong> (" + fmt(here.count) + " of " + fmt(pool.length) + ") of " + esc(poolLabel) + ".</span></p>";
-      } else if (here.count) {
-        fit = '<p class="ap-ms-fit is-warn"><i class="bi bi-exclamation-circle"></i><span>Used by only ' +
-          pct(here.share) + " (" + fmt(here.count) + " of " + fmt(pool.length) + ") of " + esc(poolLabel) +
-          ". It may be niche but well-suited: check the articles below for close precedents, and compare the leading method types.</span></p>";
-      } else {
-        fit = '<p class="ap-ms-fit is-warn"><i class="bi bi-exclamation-circle"></i><span>No ' + esc(poolLabel) +
-          " in the review use this method type. Consider the leading method types below, or treat this as a methodological gap.</span></p>";
-      }
-
-      var stats =
-        '<dl class="ap-ms-stats">' +
-        (cat ? "<div><dt>In this category</dt><dd>" + pct(inCat.share) + "<small>of all " + fmt(inCategory(cat).length) + " articles</small></dd></div>" : "") +
-        "<div><dt>With this role</dt><dd>" + pct(here.share) + "<small>of " + fmt(pool.length) + " " + esc(roleName) + " articles" + (cat ? " here" : "") + "</small></dd></div>" +
-        "<div><dt>Method × role</dt><dd>" + pct(align.share) + "<small>of " + fmt(align.methodTotal) + " " + esc(m.name) + " articles are " + esc(roleName) +
-        " (lift " + align.lift.toFixed(1) + ")</small></dd></div>" +
-        "</dl>";
-
-      return (
-        '<div class="ap-ms-method">' +
-        "<h3>" + esc(m.name) + "</h3>" +
-        '<p class="ap-ms-method-about">' + esc(m.about) + "</p>" +
-        fit + stats +
-        (cat && cat.notes[id]
-          ? '<p class="ap-ms-note"><strong>What the subgroup looks like.</strong> ' + esc(cat.notes[id]) + "</p>"
-          : "") +
-        "</div>"
-      );
-    }).join("");
-
-    var typical = cat ? typicalRoles(cat) : [];
-    var roleWarn =
-      cat && typical.indexOf(role) < 0
-        ? '<div class="alert alert-warning d-flex gap-2 mb-3"><i class="bi bi-info-circle"></i><span>Only ' +
-          pct(pool.length / inCategory(cat).length) + " of this category&rsquo;s articles are " + esc(roleName) +
-          " (typically " + esc(typical.map(function (r) { return ROLES[r].name.toLowerCase(); }).join(" or ")) +
-          "), so the evidence below is thin.</span></div>"
-        : "";
-
-    var others = shares.filter(function (s) {
-      return result.methods.indexOf(s.id) < 0 && s.share >= THRESHOLD;
+  /* The specific methods of one type named most often in a set of articles.
+     Entries marked "(general)" only restate the type, so they are left out. */
+  function topSpecific(articles, method, limit) {
+    var counts = {};
+    articles.forEach(function (a) {
+      a.specific.forEach(function (i) {
+        if (D.specific[i].method === method && !/\(general\)/.test(D.specific[i].name)) {
+          counts[i] = (counts[i] || 0) + 1;
+        }
+      });
     });
+    return Object.keys(counts)
+      .sort(function (x, y) { return counts[y] - counts[x]; })
+      .slice(0, limit)
+      .map(function (i) { return D.specific[i].name + " (" + counts[i] + ")"; });
+  }
 
-    var alternatives = others.length
-      ? '<h3 class="ap-out-title mt-4">Other method types often used for this question and role</h3>' +
-        '<ul class="ap-ms-alts">' +
-        others.map(function (s) {
-          return (
-            "<li><strong>" + esc(METHODS[s.id].name) + "</strong> (" + pct(s.share) + ")" +
-            (cat && cat.notes[s.id] ? " &mdash; " + esc(cat.notes[s.id]) : " &mdash; " + esc(METHODS[s.id].about)) +
-            "</li>"
-          );
-        }).join("") +
-        "</ul>" +
-        '<p class="ap-hint">Articles often combine method types: coupling, such as simulation with optimisation, is a growing trend.</p>'
-      : "";
+  function methodCard(state, result, item) {
+    var id = item.id;
+    var all = associations(D.articles, D.articles).filter(function (a) { return a.id === id; })[0];
+    var inCat = state.cat && associations(state.cat.articles, D.articles).filter(function (a) { return a.id === id; })[0];
+    var leads = isLeading(item.branch);
+    var distinct = isDistinctive(item.branch);
+    var branchName = result.useSub ? "sub-category" : state.cat ? "category" : "review";
+
+    var why = [];
+    if (leads) {
+      why.push("widely used in this " + branchName);
+    }
+    if (distinct) {
+      why.push("clearly more common here than in " + (result.useSub ? "the category" : "the review") + " as a whole");
+    }
+    if (item.refined) {
+      why.push("favoured for this problem type");
+    }
+    var sentence = why.join("; ");
+
+    var stats = "";
+    if (result.useSub) {
+      stats += stat("Sub-category", pct(item.branch.share),
+        "of " + plural(item.branch.n, "article") + ", " + times(item.branch.lift) + " the category");
+    }
+    if (inCat) {
+      stats += stat("Category", pct(inCat.share),
+        "of " + plural(inCat.n, "article") + ", " + times(inCat.lift) + " the review");
+    } else {
+      stats += stat("Review", pct(all.share), "of " + plural(all.n, "article"));
+    }
+    if (state.problem) {
+      var parent = state.cat.articles;
+      var here = associations(withProblem(parent, state.problem), parent).filter(function (a) { return a.id === id; })[0];
+      stats += stat("Problem type", here.n ? pct(here.share) : "&ndash;",
+        here.n
+          ? "of " + plural(here.n, "article") + " in the category, " + times(here.lift) + " the category"
+          : "no articles in the category");
+      if (result.useSub) {
+        var both = withProblem(state.sub.articles, state.problem);
+        var count = countMethods(both)[id];
+        stats += both.length >= D.rules.minArticles
+          ? stat("Both together", pct(count / both.length), "of " + plural(both.length, "article"))
+          : stat("Both together", fmt(count), "of only " + plural(both.length, "article"));
+      }
+    }
+
+    // How this kind of suggestion fared in testing, where there were enough.
+    var added = D.accuracy.extras[id];
+    var usual = D.accuracy.precision[0];
+    var weaker = "";
+    if (item.refined && !leads && added[0] >= D.rules.minArticles) {
+      var held = added[1] / added[0];
+      weaker = '<p class="ap-ms-note mb-2"><strong>' +
+        (held < usual ? "Weaker evidence." : "Based on the problem type.") +
+        "</strong> Only the problem type points to this method type. In testing, " + pct(held) + " of the " + fmt(added[0]) +
+        " times it was added this way, the article did use it, compared with " + pct(usual) +
+        " for suggestions based on the sub-category.</p>";
+    }
+
+    // Where the words that define the group also define the method type, part
+    // of the link is there by construction.
+    var circular = [];
+    if (result.useSub && distinct && state.sub.shared.indexOf(id) >= 0) {
+      circular.push("sub-category");
+    }
+    if (item.refined && state.problem.shared.indexOf(id) >= 0) {
+      circular.push("problem type");
+    }
+
+    var profile = state.cat && D.profiles[state.cat.id + "|" + id];
+    var techniques = topSpecific(result.base, id, 5);
+
+    return (
+      '<div class="ap-ms-method">' +
+      "<h3>" + esc(D.methodName[id]) + "</h3>" +
+      '<p class="ap-ms-fit is-good"><i class="bi bi-check-circle"></i><span>' +
+      esc(sentence.charAt(0).toUpperCase() + sentence.slice(1)) + ".</span></p>" +
+      '<dl class="ap-ms-stats">' + stats + "</dl>" + weaker +
+      (techniques.length
+        ? '<p class="ap-ms-note"><strong>Most named here:</strong> ' + esc(techniques.join(", ")) + ".</p>"
+        : "") +
+      (profile
+        ? '<details class="ap-ms-rest"><summary>How it is used across the category</summary>' +
+          '<p class="ap-ms-note"><strong>Focus.</strong> ' + esc(profile[0]) + "</p>" +
+          '<p class="ap-ms-note"><strong>Techniques.</strong> ' + esc(profile[1]) + "</p>" +
+          '<p class="ap-ms-note"><strong>Distinctive features.</strong> ' + esc(profile[2]) + "</p></details>"
+        : "") +
+      (circular.length
+        ? '<p class="ap-ms-fit is-warn"><i class="bi bi-exclamation-circle"></i><span>Some of the same keywords assign both this ' +
+          circular.join(" and ") + " and this method type, so the link is partly built in and is likely overstated.</span></p>"
+        : "") +
+      "</div>"
+    );
+  }
+
+  /* How often the first suggestion held up for test articles in this category.
+     The test always starts from a sub-category, so it says nothing about
+     results that skip it. */
+  function testedNote(state) {
+    if (!state.sub) {
+      return "";
+    }
+    var test = D.accuracy.categories[state.cat.id];
+    return (
+      '<p class="ap-hint mb-3">When the tree was tested on ' + plural(test.tested, "article") +
+      " from this category, its first suggestion was a method type the article used " +
+      pct(test.first[state.problem ? 1 : 0]) + " of the time.</p>"
+    );
+  }
+
+  function drawResult(state) {
+    var result = suggest(state);
+    var picked = result.methods.map(function (m) { return m.id; });
+    var baseName = result.useSub ? state.sub.name : state.cat ? state.cat.name : "All articles in scope";
+
+    var notices = "";
+    if (result.thin) {
+      notices += "<p>Only " + plural(state.sub.articles.length, "article") + " in this sub-category, below the minimum of " +
+        D.rules.minArticles + ", so the suggestion is based on the category as a whole.</p>";
+    }
+    if (!state.cat) {
+      notices += "<p>Without a category there is little to go on: this is simply what is most used across the review. " +
+        "Use the filters below to look for articles closer to your question.</p>";
+    }
+    if (state.problem && !result.refined.length) {
+      notices += "<p>&ldquo;" + esc(state.problem.name) + "&rdquo; does not clearly change which method types are used " +
+        "in this category, so it has not altered the suggestion.</p>";
+    }
 
     return (
       '<div class="card mb-4 ap-ms-result">' +
-      '<div class="card-header d-flex align-items-center justify-content-between gap-2">' +
-      '<span class="card-title d-flex align-items-center gap-2"><i class="bi bi-check2-circle text-body-secondary"></i> Suggested method type</span>' +
-      '<span class="ap-eyebrow">' + esc(ROLES[role].name) + " model</span></div>" +
+      '<div class="card-header d-flex align-items-center gap-2">' +
+      '<i class="bi bi-check2-circle text-body-secondary"></i>' +
+      '<span class="card-title">Suggested method type' + (picked.length === 1 ? "" : "s") + "</span></div>" +
       '<div class="card-body">' +
-      roleWarn +
-      cards +
-      (result.variant ? '<p class="ap-ms-variant"><span>Typical form</span>' + esc(result.variant) + "</p>" : "") +
-      (pool.length
-        ? '<div class="mt-4">' + bars("Method types used by " + poolLabel, pool.length,
-            shares.filter(function (s) { return s.share >= 0.03 || result.methods.indexOf(s.id) >= 0; }).map(function (s) {
-              return { label: METHODS[s.id].name, share: s.share, count: s.count, on: result.methods.indexOf(s.id) >= 0, dim: s.share < THRESHOLD };
-            }),
-            "Articles whose primary or tied role is " + esc(roleName) + ". Types used by fewer than 3% are left out; an article can use several.") + "</div>"
+      (notices ? '<div class="ap-ms-notice">' + notices + "</div>" : "") +
+      testedNote(state) +
+      result.methods.map(function (m) { return methodCard(state, result, m); }).join("") +
+      (result.also.length
+        ? '<h3 class="ap-out-title mt-4">Less common, but distinctive here</h3><ul class="ap-ms-alts">' +
+          result.also.map(function (a) {
+            return "<li><strong>" + esc(D.methodName[a.id]) + "</strong>: " + pct(a.share) + " of articles, " + times(a.lift) +
+              " the " + (result.useSub ? "category" : "review") + "</li>";
+          }).join("") + "</ul>"
         : "") +
-      alternatives +
-      '<h3 class="ap-out-title mt-4">Before you finalise the choice</h3>' +
-      '<ul class="ap-ms-alts">' +
-      "<li>Treat uncertainty explicitly where it affects the decision: robust or stochastic optimisation, Monte Carlo simulation, or uncertainty quantification in machine learning.</li>" +
-      "<li>Consider coupling methods, such as simulation with optimisation or queueing with reinforcement learning.</li>" +
-      "<li>Check problem size, data availability and the need for interpretability.</li>" +
-      "</ul>" +
-      '<p class="ap-hint mb-0">This reflects how methods are applied in the reviewed literature: which are typically used for a given purpose, not which is necessarily best for a particular study.</p>' +
+      bars(baseName, result.base.length,
+        result.branch.filter(function (a) { return a.share >= 0.03 || picked.indexOf(a.id) >= 0; }),
+        function (a) { return picked.indexOf(a.id) >= 0; },
+        "Share of articles using each method type; those under 3% are left out. An article can use several.") +
+      '<p class="ap-hint mt-3 mb-0">Articles often combine method types, so these are not alternatives to choose between. ' +
+      "They show what the literature typically uses, not what is necessarily best for a particular study.</p>" +
       "</div></div>" +
       '<div class="card mb-4" id="msExplore"></div>'
     );
@@ -1002,15 +741,16 @@
       return;
     }
     exploreKey = key;
-    var wanted = state.result.specific || [];
+    var result = suggest(state);
     explore = {
       cat: state.cat,
-      role: state.role,
-      method: state.result.methods.length === 1 ? state.result.methods[0] : "any:" + state.result.methods.join(","),
-      suggested: state.result.methods,
-      roleScope: "role",
+      sub: state.sub,
+      suggested: result.methods.map(function (m) { return m.id; }),
+      method: "suggested",
+      scope: state.sub ? "sub" : "cat",
+      problem: state.problem ? state.problem.id : ANY_PROBLEM,
       since: 0,
-      specific: wanted.slice(),
+      specific: [],
       sort: "cited",
       shown: PAGE_SIZE,
       allSpecific: false
@@ -1018,52 +758,47 @@
   }
 
   function exploreMethods() {
-    if (explore.method === "all") {
-      return null;
-    }
-    if (explore.method.indexOf("any:") === 0) {
-      return explore.method.slice(4).split(",");
-    }
-    return [explore.method];
+    return explore.method === "all" ? D.methodIds
+      : explore.method === "suggested" ? explore.suggested
+      : [explore.method];
   }
 
   /* Articles matching every filter except the specific-method one, so the
      specific-method counts show what each choice would leave. */
-  function explorePool() {
-    var methods = exploreMethods();
-    return inCategory(explore.cat).filter(function (a) {
-      if (explore.roleScope !== "any" && !hasRole(a, explore.role, explore.roleScope === "secondary")) {
-        return false;
-      }
-      if (methods && !usesAny(a, methods)) {
-        return false;
-      }
-      return !explore.since || a.year >= explore.since;
+  function explorePool(methods) {
+    var pool = explore.scope === "sub" ? explore.sub.articles
+      : explore.cat ? explore.cat.articles
+      : D.articles;
+    if (explore.problem !== ANY_PROBLEM) {
+      pool = withProblem(pool, find(D.problems, explore.problem));
+    }
+    return pool.filter(function (a) {
+      return a.year >= explore.since && a.methods.some(function (m) {
+        return methods.indexOf(m) >= 0;
+      });
     });
   }
 
-  function specificIndexByName(name) {
-    for (var i = 0; i < D.specific.length; i++) {
-      if (D.specific[i].name === name) {
-        return i;
-      }
-    }
-    return -1;
+  function select(label, key, choices) {
+    return (
+      "<label>" + esc(label) + '<select class="form-select form-select-sm" data-x="' + key + '">' +
+      choices.map(function (c) {
+        return '<option value="' + esc(c[0]) + '"' + (String(explore[key]) === String(c[0]) ? " selected" : "") + ">" +
+          esc(c[1]) + "</option>";
+      }).join("") + "</select></label>"
+    );
   }
 
   function drawExplore() {
     var host = document.getElementById("msExplore");
-    if (!host) {
-      return;
-    }
-    var pool = explorePool();
     var methods = exploreMethods();
+    var pool = explorePool(methods);
 
     // Specific methods named in the pool, restricted to the chosen types.
     var counts = {};
     pool.forEach(function (a) {
       a.specific.forEach(function (i) {
-        if (!methods || methods.indexOf(D.specific[i].method) >= 0) {
+        if (methods.indexOf(D.specific[i].method) >= 0) {
           counts[i] = (counts[i] || 0) + 1;
         }
       });
@@ -1072,41 +807,20 @@
       .map(function (i) { return { i: Number(i), n: counts[i] }; })
       .sort(function (x, y) { return y.n - x.n; });
 
-    var selected = explore.specific.map(specificIndexByName).filter(function (i) { return i >= 0; });
-    var list = selected.length
-      ? pool.filter(function (a) {
-          for (var k = 0; k < selected.length; k++) {
-            if (a.specific.indexOf(selected[k]) >= 0) {
-              return true;
-            }
-          }
-          return false;
-        })
-      : pool;
-
-    list = list.slice().sort(explore.sort === "recent"
+    var selected = explore.specific;
+    var list = pool.filter(function (a) {
+      return !selected.length || selected.some(function (i) { return a.specific.indexOf(i) >= 0; });
+    }).sort(explore.sort === "recent"
       ? function (x, y) { return y.year - x.year || y.cited - x.cited; }
       : function (x, y) { return y.cited - x.cited || y.year - x.year; });
 
-    var shownSpecific = explore.allSpecific ? specificRows : specificRows.slice(0, 18);
-    // Keep a selected chip visible even when it falls outside the top list.
-    selected.forEach(function (i) {
-      if (!shownSpecific.some(function (r) { return r.i === i; })) {
-        shownSpecific.push({ i: i, n: counts[i] || 0 });
-      }
+    // Keep a selected tag visible even when it falls outside the top list.
+    var shownSpecific = specificRows.filter(function (r, at) {
+      return explore.allSpecific || at < 18 || selected.indexOf(r.i) >= 0;
     });
 
-    var methodOptions =
-      (explore.suggested.length > 1
-        ? '<option value="any:' + explore.suggested.join(",") + '">' + esc(methodList(explore.suggested)) + "</option>"
-        : "") +
-      Object.keys(METHODS).map(function (m) {
-        return '<option value="' + m + '">' + esc(METHODS[m].name) +
-          (explore.suggested.indexOf(m) >= 0 ? " (suggested)" : "") + "</option>";
-      }).join("") +
-      '<option value="all">All method types</option>';
-
-    var roleName = ROLES[explore.role].name.toLowerCase();
+    var scopes = explore.sub ? [["sub", explore.sub.name]] : [];
+    scopes.push(["cat", explore.cat ? (explore.sub ? "Whole category" : explore.cat.name) : "All categories"]);
 
     host.innerHTML =
       '<div class="card-header d-flex align-items-center justify-content-between gap-2">' +
@@ -1114,89 +828,66 @@
       '<button type="button" class="btn btn-sm btn-secondary" data-x="csv"><i class="bi bi-download"></i> CSV</button>' +
       "</div>" +
       '<div class="card-body">' +
-      '<p class="ap-hint">The specific techniques named in matching articles, from the review&rsquo;s method terms lookup. Pick one or more to see the articles that use them.</p>' +
+      '<p class="ap-hint">The specific techniques named in matching articles. Pick one or more to see the articles that use them.</p>' +
       '<div class="ap-ms-filters">' +
-      '<label>Method type<select class="form-select form-select-sm" data-x="method">' + methodOptions + "</select></label>" +
-      '<label>Role<select class="form-select form-select-sm" data-x="roleScope">' +
-      '<option value="role">' + esc(ROLES[explore.role].name) + " (primary or tied)</option>" +
-      '<option value="secondary">' + esc(ROLES[explore.role].name) + " incl. secondary</option>" +
-      '<option value="any">Any role</option></select></label>' +
-      '<label>Published<select class="form-select form-select-sm" data-x="since">' +
-      '<option value="0">Any year</option><option value="2020">2020 or later</option>' +
-      '<option value="2023">2023 or later</option><option value="2025">2025 or later</option></select></label>' +
+      select("Method type", "method", [["suggested", "Suggested: " + names(explore.suggested)]]
+        .concat(D.methodIds.map(function (m) { return [m, D.methodName[m]]; }))
+        .concat([["all", "All method types"]])) +
+      (scopes.length > 1 ? select("Research question", "scope", scopes) : "") +
+      select("Problem type", "problem", [[ANY_PROBLEM, "Any problem type"]]
+        .concat(D.problems.map(function (p) { return [p.id, p.name]; }))) +
+      select("Published", "since", [[0, "Any year"], [2020, "2020 or later"], [2023, "2023 or later"], [2025, "2025 or later"]]) +
       "</div>" +
-      '<p class="ap-ms-pool">' + fmt(pool.length) + " articles in " +
-      esc(explore.cat ? explore.cat.name.toLowerCase() : "all categories") +
-      (explore.roleScope === "any" ? "" : " with a " + esc(roleName) + " role") +
-      (methods ? " using " + esc(methodList(methods)) : "") + "</p>" +
-      (shownSpecific.length
-        ? '<div class="ap-ms-specific">' +
-          shownSpecific.map(function (r) {
-            var on = selected.indexOf(r.i) >= 0;
-            return '<button type="button" class="ap-ms-tag' + (on ? " is-on" : "") + '" data-specific="' + esc(D.specific[r.i].name) + '" aria-pressed="' + on + '">' +
-              esc(D.specific[r.i].name) + " <span>" + fmt(r.n) + "</span></button>";
-          }).join("") +
-          (specificRows.length > 18
-            ? '<button type="button" class="ap-ms-more-link" data-x="allSpecific">' +
-              (explore.allSpecific ? "Show fewer" : "Show all " + specificRows.length) + "</button>"
-            : "") +
-          (selected.length ? '<button type="button" class="ap-ms-more-link" data-x="clearSpecific">Clear</button>' : "") +
-          "</div>"
-        : '<p class="ap-hint">No specific methods named.</p>') +
+      '<div class="ap-ms-specific mt-3">' +
+      shownSpecific.map(function (r) {
+        var on = selected.indexOf(r.i) >= 0;
+        return '<button type="button" class="ap-ms-tag' + (on ? " is-on" : "") + '" data-specific="' + r.i + '" aria-pressed="' + on + '">' +
+          esc(D.specific[r.i].name) + " <span>" + fmt(r.n) + "</span></button>";
+      }).join("") +
+      (specificRows.length > 18
+        ? '<button type="button" class="ap-ms-more-link" data-x="allSpecific">' +
+          (explore.allSpecific ? "Show fewer" : "Show all " + specificRows.length) + "</button>"
+        : "") +
+      (selected.length ? '<button type="button" class="ap-ms-more-link" data-x="clearSpecific">Clear</button>' : "") +
+      "</div>" +
       '<div class="d-flex align-items-center justify-content-between gap-2 mt-4 mb-2">' +
-      '<h3 class="ap-out-title mb-0">' + fmt(list.length) + " article" + (list.length === 1 ? "" : "s") +
+      '<h3 class="ap-out-title mb-0">' + plural(list.length, "article") +
       (selected.length > 2
         ? " naming any of the " + selected.length + " selected methods"
         : selected.length
           ? " naming " + esc(selected.map(function (i) { return D.specific[i].name; }).join(" or "))
           : "") + "</h3>" +
-      '<select class="form-select form-select-sm w-auto" data-x="sort"><option value="cited">Most cited</option><option value="recent">Most recent</option></select>' +
+      '<select class="form-select form-select-sm w-auto" data-x="sort" aria-label="Sort articles">' +
+      '<option value="cited">Most cited</option><option value="recent"' + (explore.sort === "recent" ? " selected" : "") +
+      ">Most recent</option></select>" +
       "</div>" +
-      '<ol class="ap-ms-articles">' +
-      list.slice(0, explore.shown).map(function (a) { return articleItem(a, selected); }).join("") +
-      "</ol>" +
+      (list.length
+        ? '<ol class="ap-ms-articles">' + list.slice(0, explore.shown).map(articleItem).join("") + "</ol>"
+        : '<p class="ap-hint">No articles match. Try widening the filters.</p>') +
       (list.length > explore.shown
         ? '<button type="button" class="btn btn-sm btn-secondary mt-2" data-x="more">Show ' +
           Math.min(PAGE_SIZE, list.length - explore.shown) + " more</button>"
         : "") +
-      '<p class="ap-hint mt-3 mb-0">Citation counts as recorded on 11 December 2026; articles dated 2027 are early-access publications.</p>' +
       "</div>";
 
-    host.querySelector('[data-x="method"]').value = explore.method;
-    host.querySelector('[data-x="roleScope"]').value = explore.roleScope;
-    host.querySelector('[data-x="since"]').value = String(explore.since);
-    host.querySelector('[data-x="sort"]').value = explore.sort;
     host._list = list;
   }
 
-  function roleLabel(a) {
-    if (a.primary === "mixed") {
-      return "Mixed: " + a.roles.map(function (r) { return ROLES[r].name.toLowerCase(); }).join(", ");
-    }
-    if (a.primary === "unclassified") {
-      return "Unclassified";
-    }
-    return ROLES[a.primary].name + (a.secondary.length
-      ? " + " + a.secondary.map(function (r) { return ROLES[r].name.toLowerCase(); }).join(", ")
-      : "");
-  }
-
-  function articleItem(a, selected) {
+  function articleItem(a) {
     var title = esc(a.title);
-    var link = a.doi
-      ? '<a href="https://doi.org/' + esc(a.doi) + '" target="_blank" rel="noopener">' + title + "</a>"
-      : title;
     return (
       "<li>" +
-      '<p class="ap-ms-art-title">' + link + "</p>" +
+      '<p class="ap-ms-art-title">' +
+      (a.doi
+        ? '<a href="https://doi.org/' + esc(a.doi) + '" target="_blank" rel="noopener">' + title + "</a>"
+        : title) + "</p>" +
       '<p class="ap-ms-art-meta">' + esc(a.authors) + (a.year ? " (" + a.year + ")" : "") +
       (a.source ? " &middot; <em>" + esc(a.source) + "</em>" : "") +
-      " &middot; " + fmt(a.cited) + " citation" + (a.cited === 1 ? "" : "s") + "</p>" +
+      " &middot; " + plural(a.cited, "citation") + "</p>" +
       '<p class="ap-ms-art-tags">' +
-      '<span class="ap-ms-chip is-role">' + esc(roleLabel(a)) + "</span>" +
-      a.methods.map(function (m) { return '<span class="ap-ms-chip is-type">' + esc(METHODS[m].name) + "</span>"; }).join("") +
+      a.methods.map(function (m) { return '<span class="ap-ms-chip is-type">' + esc(D.methodName[m]) + "</span>"; }).join("") +
       a.specific.map(function (i) {
-        return '<span class="ap-ms-chip' + (selected.indexOf(i) >= 0 ? " is-on" : "") + '">' + esc(D.specific[i].name) + "</span>";
+        return '<span class="ap-ms-chip' + (explore.specific.indexOf(i) >= 0 ? " is-on" : "") + '">' + esc(D.specific[i].name) + "</span>";
       }).join("") +
       "</p></li>"
     );
@@ -1208,33 +899,29 @@
   }
 
   function downloadCsv(list) {
-    var header = ["Title", "Authors", "Year", "Source", "Citations", "DOI", "Category", "Model role", "Method types", "Specific methods"];
+    var header = ["Title", "Authors", "Year", "Source", "Citations", "DOI", "Category", "Sub-category", "Problem types", "Method types", "Specific methods"];
     var lines = [header.join(",")].concat(list.map(function (a) {
-      var cat = category(a.cat);
       return [
         a.title, a.authors, a.year, a.source, a.cited, a.doi,
-        cat ? cat.name : a.cat, roleLabel(a),
-        a.methods.map(function (m) { return METHODS[m].name; }).join("; "),
+        find(D.categories, a.sub.category).name, a.sub.name,
+        a.problems.map(function (p) { return find(D.problems, p).name; }).join("; "),
+        a.methods.map(function (m) { return D.methodName[m]; }).join("; "),
         a.specific.map(function (i) { return D.specific[i].name; }).join("; ")
       ].map(csvCell).join(",");
     }));
     E.download("method-selection-articles.csv", "﻿" + lines.join("\r\n"), "text/csv");
   }
 
+  /* The explorer's card is rebuilt with each result, so it is bound each time. */
   function bindExplore() {
     var host = document.getElementById("msExplore");
-    if (!host || host._bound) {
-      return;
-    }
-    host._bound = true;
 
     host.addEventListener("change", function (event) {
       var key = event.target.getAttribute("data-x");
       if (!key) {
         return;
       }
-      var value = event.target.value;
-      explore[key] = key === "since" ? Number(value) : value;
+      explore[key] = key === "since" ? Number(event.target.value) : event.target.value;
       if (key !== "sort") {
         explore.specific = [];
         explore.allSpecific = false;
@@ -1247,44 +934,45 @@
       var tag = event.target.closest("[data-specific]");
       var action = event.target.closest("button[data-x]");
       if (tag) {
-        var name = tag.getAttribute("data-specific");
-        var at = explore.specific.indexOf(name);
+        var index = Number(tag.getAttribute("data-specific"));
+        var at = explore.specific.indexOf(index);
         if (at >= 0) {
           explore.specific.splice(at, 1);
         } else {
-          explore.specific.push(name);
+          explore.specific.push(index);
         }
         explore.shown = PAGE_SIZE;
-        drawExplore();
       } else if (action) {
         var x = action.getAttribute("data-x");
+        if (x === "csv") {
+          downloadCsv(host._list);
+          return;
+        }
         if (x === "more") {
           explore.shown += PAGE_SIZE;
         } else if (x === "allSpecific") {
           explore.allSpecific = !explore.allSpecific;
         } else if (x === "clearSpecific") {
           explore.specific = [];
-        } else if (x === "csv") {
-          downloadCsv(host._list || []);
-          return;
         }
-        drawExplore();
+      } else {
+        return;
       }
+      drawExplore();
     });
   }
 
   // --- Render --------------------------------------------------------------
 
   function render() {
-    var path = readPath();
-    var state = walk(path);
+    var state = walk(readPath());
     var stepHost = document.getElementById("msStep");
     var resultHost = document.getElementById("msResult");
 
     document.getElementById("msTrail").innerHTML = trail(state.steps);
     document.getElementById("msRestart").hidden = state.steps.length === 0;
 
-    if (state.result) {
+    if (state.current === "result") {
       stepHost.innerHTML = "";
       resultHost.innerHTML = drawResult(state);
       resetExplore(state);
@@ -1298,13 +986,52 @@
     } else {
       resultHost.innerHTML = "";
       explore = null;
-      var kind = state.current.kind;
       stepHost.innerHTML =
-        kind === "category" ? drawCategory()
-        : kind === "role" ? drawRole(state.cat)
-        : drawCriterion(state, state.current.question, state.steps.length + 1);
+        state.current === "category" ? drawCategory()
+        : state.current === "sub" ? drawSub(state)
+        : drawProblem(state);
     }
     revealResult = false;
+  }
+
+  /* The page states the rules; keep the figures in step with the workbook. */
+  function fillRules() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rule]"), function (el) {
+      var rule = el.getAttribute("data-rule");
+      var value = D.rules[rule];
+      el.textContent = /Share|Distinctive/.test(rule) ? pct(value) : value;
+    });
+  }
+
+  /* "How well it does" in the notes at the foot of the page. */
+  function drawAccuracy() {
+    var t = D.accuracy;
+    var seldom = D.methodIds.filter(function (m) { return t.methodRecall[m] < 0.1; });
+    var checked = D.categories.filter(function (c) { return c.check; });
+    function row(label, values) {
+      return "<tr><td>" + label + "</td><td>" + pct(values[0]) + "</td><td>" + pct(values[1]) + "</td></tr>";
+    }
+    document.getElementById("msAccuracy").innerHTML =
+      '<h3 class="ap-out-title mt-4">How accurate is it?</h3>' +
+      "<p>The same rules were learnt from " + fmt(t.trained) + " of the articles and tested on the other " + fmt(t.tested) +
+      ", by comparing what they suggest with the method types each article used.</p>" +
+      '<div class="table-responsive"><table class="table table-sm">' +
+      "<thead><tr><th>Test result</th><th>Category and sub-category</th><th>With problem type check</th></tr></thead><tbody>" +
+      row("First suggestion is a method type the article used", t.first) +
+      row("At least one suggestion is", t.anyCorrect) +
+      row("Share of suggestions that are", t.precision) +
+      row("Share of the method types used that were suggested", t.recall) +
+      "</tbody></table></div>" +
+      "<p>Treat the suggestions as a starting point. The problem type is only checked where it raised the share of correct first " +
+      "suggestions by at least " + Math.round(D.rules.minGain * 100) + " percentage points and the gain is statistically significant" +
+      (checked.length
+        ? ": " + esc(checked.map(function (c) { return c.name; }).join("; ")) +
+          ". This was decided using the same test articles, so the gain shown is probably a little generous."
+        : ". No category currently meets both conditions.") +
+      (seldom.length
+        ? " Some method types are rarely or never suggested, because few articles in any one group use them: " +
+          esc(names(seldom)) + "."
+        : "") + "</p>";
   }
 
   // --- Wiring --------------------------------------------------------------
@@ -1313,24 +1040,24 @@
     var card = document.getElementById("msStep").closest(".card");
 
     card.addEventListener("click", function (event) {
-      var pick = event.target.closest("[data-pick]");
-      var back = event.target.closest("[data-back]");
+      var button = event.target.closest("[data-pick], [data-path], [data-back]");
+      if (!button) {
+        return;
+      }
       // Only keep the answers that were valid, so a stale hash cannot linger.
       var path = readPath();
       path = path.slice(0, walk(path).steps.length);
-      if (pick) {
-        path.push(pick.getAttribute("data-pick"));
-        revealResult = true;
-        writePath(path);
-      } else if (back) {
-        writePath(path.slice(0, Number(back.getAttribute("data-back"))));
-        card.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (button.hasAttribute("data-back")) {
+        path = path.slice(0, Number(button.getAttribute("data-back")));
+      } else if (button.hasAttribute("data-path")) {
+        path = button.getAttribute("data-path").split("/");
+      } else {
+        path.push(button.getAttribute("data-pick"));
       }
-    });
-
-    card.addEventListener("input", function (event) {
-      if (event.target.id === "msDescribeText") {
-        document.getElementById("msDescribeOut").innerHTML = drawScore(scoreText(event.target.value));
+      revealResult = walk(path).current === "result";
+      writePath(path);
+      if (!revealResult) {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     });
 
@@ -1338,16 +1065,19 @@
       writePath([]);
     });
 
-    window.addEventListener("hashchange", render);
+    // Back and forward between two hashes fire both events, but clearing the
+    // hash with pushState only ever gives a popstate on the way back.
     window.addEventListener("popstate", render);
   }
 
   E.boot("methods.html", function () {
-    var stepHost = document.getElementById("msStep");
-    stepHost.innerHTML = '<p class="ap-hint mb-0"><span class="spinner-border spinner-border-sm me-2"></span>Loading the review&rsquo;s 7,271 articles&hellip;</p>';
+    document.getElementById("msStep").innerHTML =
+      '<p class="ap-hint mb-0"><span class="spinner-border spinner-border-sm me-2"></span>Loading the review&rsquo;s articles&hellip;</p>';
     return E.fetchJson(DATA_URL).then(function (payload) {
       D = unpack(payload);
       bind();
+      fillRules();
+      drawAccuracy();
       render();
     });
   });
