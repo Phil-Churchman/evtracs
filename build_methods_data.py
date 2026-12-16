@@ -3,18 +3,18 @@
 Reads Literature review.xlsx
   'Expanded search results'  the articles in scope (those with a research
                              question sub-category), with their category,
-                             sub-category, problem types and method types
+                             sub-category and method types
   'RQ selection'             categories in scope and their guiding questions
   'RQ sub-categories'        guiding sub-questions and matching terms
   'RQ method subgroups'      qualitative profile of the main category and
                              method type pairings
-  'Problem terms'            search term -> problem type
   'Method terms'             search term -> specific method -> method type
   'Method selection tree'    the rule inputs (minimum articles, share, lift, z)
-                             and the categories that use a problem type check
-  'Accuracy data'            how well the tree did on each held-back article
-  'Selection accuracy'       only to check the results made here
   'Method associations'      only to check the counts made here
+
+The tree has two steps, research question category then sub-category, over
+the 11 method types selected in screening. 'Method associations' also counts
+control and state estimation and physics-based models; the page leaves them out.
 
 Writes
   data/methods/review.json   the lookups and one compact row per article
@@ -52,11 +52,16 @@ METHOD_IDS = {
 }
 METHOD_ORDER = list(METHOD_IDS.values())
 
+# The method types screening selected. The other two are counted on 'Method
+# associations' but are not part of the tree.
+NOT_SELECTED = {"control", "physics"}
+SELECTED = [m for m in METHOD_ORDER if m not in NOT_SELECTED]
+
 CATEGORY_IDS = {
     "Renewables, microgrids & integrated energy systems": "renewables",
     "Charging / swap infrastructure planning & siting": "siting",
     "Fleet, routing & transport operations": "fleet",
-    "Adoption, user behaviour & policy": "adoption",
+    "Adoption & user behaviour": "adoption",
     "Grid impact & distribution network": "grid",
     "Charging / swap scheduling & station operations": "scheduling",
     "Charging / swap demand & load forecasting": "demand",
@@ -69,9 +74,8 @@ RULES = {
     "Minimum articles behind a recommendation": "minArticles",
     "Minimum share of articles using the method": "minShare",
     "Minimum lift vs comparison group": "minLift",
-    "Minimum z for problem-type refinements": "minZ",
+    "Minimum z": "minZ",
     "Minimum share for a distinctive method": "minDistinctive",
-    "Minimum test-set top-1 gain for problem-type check": "minGain",
 }
 
 
@@ -108,24 +112,12 @@ def read_rules(book):
     return found
 
 
-def read_checks(book):
-    """The categories where the tree goes on to ask about the problem type."""
-    found = {}
-    for row in rows(book["Method selection tree"], min_row=12):
-        if text(row[0]) in CATEGORY_IDS and text(row[6]) in ("Yes", "No"):
-            found[CATEGORY_IDS[text(row[0])]] = text(row[6]) == "Yes"
-    if len(found) != len(CATEGORY_IDS):
-        sys.exit("'Method selection tree' does not say Yes or No to a problem-type check for every category.")
-    return found
-
-
-def read_categories(book, checks):
+def read_categories(book):
     found = []
     for row in rows(book["RQ selection"], min_row=5):
         if text(row[2]) == "Yes":
             name = text(row[0])
-            found.append({"id": CATEGORY_IDS[name], "name": name, "question": text(row[1]),
-                          "check": checks[CATEGORY_IDS[name]]})
+            found.append({"id": CATEGORY_IDS[name], "name": name, "question": text(row[1])})
     if len(found) != len(CATEGORY_IDS):
         sys.exit("The categories set to Yes on 'RQ selection' are not the ten this script knows.")
     return found
@@ -135,7 +127,7 @@ def read_profiles(book):
     """Focus, techniques and distinctive features by category and method type."""
     found = {}
     for row in rows(book["RQ method subgroups"], min_row=6):
-        if text(row[0]) in CATEGORY_IDS and text(row[1]) in METHOD_IDS:
+        if text(row[0]) in CATEGORY_IDS and METHOD_IDS.get(text(row[1])) in SELECTED:
             key = CATEGORY_IDS[text(row[0])] + "|" + METHOD_IDS[text(row[1])]
             found[key] = [text(row[8]), text(row[9]), text(row[11])]
     return found
@@ -157,20 +149,12 @@ def read_subcategories(book):
     return subs
 
 
-def read_problem_terms(book):
-    terms = {}
-    for row in rows(book["Problem terms"], min_row=5):
-        if text(row[0]) and text(row[1]):
-            terms.setdefault(text(row[1]), []).append(plain(text(row[0])))
-    return terms
-
-
 def read_method_terms(book):
     """Search term -> specific method and method type."""
     terms, methods = [], []
     for row in rows(book["Method terms"], min_row=5):
         term, method, mtype = text(row[0]).lower(), text(row[1]), text(row[2])
-        if not term or mtype not in METHOD_IDS:
+        if not term or METHOD_IDS.get(mtype) not in SELECTED:
             continue
         entry = (method, METHOD_IDS[mtype])
         if entry not in methods:
@@ -192,7 +176,7 @@ def shared_methods(group_terms, method_terms):
             other = plain(term)
             if starts.search(other) or re.search(r"\b" + re.escape(other), mine):
                 shared.add(mtype)
-    return [METHOD_ORDER.index(m) for m in METHOD_ORDER if m in shared]
+    return [SELECTED.index(m) for m in SELECTED if m in shared]
 
 
 def match_specific(search, terms, article_types):
@@ -234,134 +218,32 @@ def short_authors(authors):
     return " and ".join(names)
 
 
-def read_accuracy(book, total, rules, checks):
-    """Results on the test set: articles the tree's rules were not learnt from.
-
-    Pairs are [category and sub-category alone, the tree as used]. The tree as
-    used asks for the problem type only in the categories set to Yes, which
-    'Selection accuracy' does not report, so it is worked out here from the
-    results for each article. The sheet's own two models are worked out the
-    same way and the script stops if they differ.
-    """
-    data = rows(book["Accuracy data"], min_row=4)
-    groups = [text(v) for v in next(data)]
-    headers = [text(v) for v in next(data)]
-
-    def start(title):
-        found = [i for i, g in enumerate(groups) if g.startswith(title)]
-        if not found:
-            sys.exit(f"'Accuracy data' has no columns headed '{title}'.")
-        return found[0]
-
-    used_at = start("Methods used")
-    share_at = start("Share used, RQ category + sub-category")
-    adds_at = start("Problem-type refinement adds method")
-    results = {name: i for i, name in enumerate(headers) if i >= start("Per-article results")}
-    ids = [METHOD_IDS[name] for name in headers[used_at:used_at + len(METHOD_IDS)]]
-
-    names = ("without", "with", "tree")
-    totals = {n: Counter() for n in names}
-    by_category = {i: Counter() for i in checks}
-    used, recalled = Counter(), Counter()
-    extras = {i: [0, 0] for i in ids}
-    trained = tested = 0
-    for row in data:
-        if not text(row[0]):
-            continue
-        if text(row[5]) != "Test":
-            trained += 1
-            continue
-        tested += 1
-        category = CATEGORY_IDS[text(row[1])]
-        checked = checks[category]
-        for name in names:
-            model = "B" if name == "with" or (name == "tree" and checked) else "A"
-            correct = row[results[f"Correct ({model})"]]
-            totals[name]["used"] += row[results["Methods used"]]
-            totals[name]["made"] += row[results[f"Recommended ({model})"]]
-            totals[name]["correct"] += correct
-            totals[name]["any"] += correct > 0
-            totals[name]["first"] += row[results[f"Top-1 correct ({model})"]]
-        before, after = row[results["Top-1 correct (A)"]], row[results["Top-1 correct (B)"]]
-        by_category[category].update({"tested": 1, "before": before, "after": after,
-                                      "gained": int(after > before), "lost": int(after < before)})
-        for k, i in enumerate(ids):
-            uses = row[used_at + k] == 1
-            leads = row[share_at + k] >= rules["minShare"]
-            added = checked and row[adds_at + k] == 1 and not leads
-            used[i] += uses
-            recalled[i] += uses and (leads or added)
-            if added:
-                extras[i][0] += 1
-                extras[i][1] += uses
-
-    if trained + tested != total:
-        sys.exit("'Accuracy data' covers a different number of articles. Recalculate the workbook (F9) and save.")
-
-    measures = {
-        "precision": ("Precision", lambda t: t["correct"] / t["made"]),
-        "recall": ("Recall: methods used", lambda t: t["correct"] / t["used"]),
-        "anyCorrect": ("Articles with at least one correct", lambda t: t["any"] / tested),
-        "first": ("Top-1 accuracy", lambda t: t["first"] / tested),
-    }
-    sheet = [list(r) for r in rows(book["Selection accuracy"])]
-    for label, measure in measures.values():
-        line = next((r for r in sheet if text(r[0]).startswith(label)), None)
-        if not line or any(abs(line[col] - measure(totals[name])) > 1e-6
-                           for col, name in ((7, "without"), (8, "with"))):
-            sys.exit(f"'{label}' on 'Selection accuracy' does not match 'Accuracy data'.")
-
-    # McNemar z: is the change in first suggestions more than chance?
-    def z(c):
-        changed = c["gained"] + c["lost"]
-        return round((c["gained"] - c["lost"]) / changed ** 0.5, 2) if changed else 0
-
-    # Section D's last column holds the same z, which decides the checks.
-    for line in sheet:
-        if text(line[0]) in CATEGORY_IDS:
-            if len(line) < 12 or abs(line[11] - z(by_category[CATEGORY_IDS[text(line[0])]])) > 0.006:
-                sys.exit(f"The McNemar z for '{line[0]}' on 'Selection accuracy' does not match 'Accuracy data'.")
-
-    out = {"trained": trained, "tested": tested}
-    for key, (_, measure) in measures.items():
-        out[key] = [round(measure(totals["without"]), 4), round(measure(totals["tree"]), 4)]
-    out["extras"] = extras
-    out["methodRecall"] = {i: round(recalled[i] / used[i], 4) for i in ids}
-    out["categories"] = {i: {
-        "tested": c["tested"],
-        "first": [round(c["before"] / c["tested"], 4), round(c["after"] / c["tested"], 4)],
-        "z": z(c),
-    } for i, c in by_category.items()}
-    return out
-
-
-def check_counts(book, articles, subs, problems):
+def check_counts(book, articles, subs):
     """Compare the counts made here with the 'Method associations' sheet."""
     sheet = book["Method associations"]
     header, differences, checked = None, [], 0
     groups = {}
-    for a in articles:
+    for a, types in articles:
         sub = subs[a[6]]
-        keys = [("All articles in scope", ""), (sub["category"], ""), (sub["category"], sub["name"])]
-        keys += [("problem", problems[p]) for p in a[8]]
-        for key in keys:
+        for key in [("All articles in scope", ""), (sub["category"], ""), (sub["category"], sub["name"])]:
             n, counts = groups.setdefault(key, [0, Counter()])
             groups[key][0] = n + 1
-            counts.update(a[7])
-    section = ""
+            counts.update(types)
+    section = "A"
     for row in rows(sheet):
         first, second = text(row[0]), text(row[1])
         if first == "Group":
             header = [text(c) for c in row[3:16]]
             continue
-        if re.match(r"[A-C]\. ", first):
+        if re.match(r"[A-Z]\. ", first):
             section = first[0]
             continue
-        if header is None or not isinstance(row[2], (int, float)):
+        # Section C onwards groups by problem type, which the page does not use.
+        if header is None or section not in "AB" or not isinstance(row[2], (int, float)):
             continue
-        key = ("problem", first) if section == "C" else (first, second)
+        key = (first, second)
         n, counts = groups.get(key, (0, Counter()))
-        here = [n] + [counts[METHOD_ORDER.index(METHOD_IDS[m])] for m in header]
+        here = [n] + [counts[METHOD_IDS[m]] for m in header]
         checked += 1
         if here != [int(v or 0) for v in row[2:16]]:
             differences.append(" / ".join(k for k in key if k))
@@ -375,8 +257,6 @@ def main(review_path, out_path):
     book = openpyxl.load_workbook(review_path, read_only=True, data_only=True)
     rules = read_rules(book)
     subs = read_subcategories(book)
-    problem_terms = read_problem_terms(book)
-    problems = list(problem_terms)
     method_terms, specific = read_method_terms(book)
     sub_index = {(s["category"], s["name"]): i for i, s in enumerate(subs)}
 
@@ -388,9 +268,12 @@ def main(review_path, out_path):
         if not get("Research question sub-category"):
             continue
         types = [METHOD_IDS[t] for t in split(row[ix["Matched method types"]])]
+        kept = [t for t in SELECTED if t in types]
+        if not kept:
+            sys.exit(f"An article in scope uses none of the selected method types: {get('Title')}")
         search = " | ".join(get(c) for c in ("Title", "Abstract", "Author Keywords", "Index Keywords")).lower()
         year, cited = get("Year"), get("Cited by")
-        articles.append([
+        articles.append(([
             get("Title"),
             int(float(year)) if year else 0,
             get("DOI"),
@@ -398,21 +281,19 @@ def main(review_path, out_path):
             get("Source title"),
             int(float(cited)) if cited else 0,
             sub_index[(get("Research question category"), get("Research question sub-category"))],
-            [METHOD_ORDER.index(t) for t in types],
-            [problems.index(p) for p in split(row[ix["Matched problem types"]])],
-            match_specific(search, method_terms, set(types)),
-        ])
+            [SELECTED.index(t) for t in kept],
+            match_specific(search, method_terms, set(kept)),
+        ], types))
 
-    check_counts(book, articles, subs, problems)
-    checks = read_checks(book)
+    check_counts(book, articles, subs)
+    articles = [a for a, _ in articles]
 
     out = {
         "source": Path(review_path).name,
         "rules": rules,
-        "methods": [{"id": i, "name": name} for name, i in METHOD_IDS.items()],
-        "categories": read_categories(book, checks),
+        "methods": [{"id": i, "name": name} for name, i in METHOD_IDS.items() if i in SELECTED],
+        "categories": read_categories(book),
         "profiles": read_profiles(book),
-        "accuracy": read_accuracy(book, len(articles), rules, checks),
         "subcategories": [{
             "id": slug(s["name"]),
             "category": CATEGORY_IDS[s["category"]],
@@ -420,20 +301,15 @@ def main(review_path, out_path):
             "question": s["question"],
             "shared": shared_methods(s["terms"], method_terms),
         } for s in subs],
-        "problems": [{
-            "id": slug(p),
-            "name": p,
-            "shared": shared_methods(problem_terms[p], method_terms),
-        } for p in problems],
-        "specific": [[name, METHOD_ORDER.index(mtype)] for name, mtype in specific],
+        "specific": [[name, SELECTED.index(mtype)] for name, mtype in specific],
         "fields": ["title", "year", "doi", "authors", "source", "cited",
-                   "subcategory", "methods", "problems", "specific"],
+                   "subcategory", "methods", "specific"],
         "articles": articles,
     }
     path = Path(out_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"{len(articles)} articles, {len(subs)} sub-categories, {len(problems)} problem types, "
+    print(f"{len(articles)} articles, {len(subs)} sub-categories, {len(SELECTED)} method types, "
           f"{len(specific)} specific methods")
     print(f"wrote {out_path} ({path.stat().st_size / 1e6:.2f} MB)")
 

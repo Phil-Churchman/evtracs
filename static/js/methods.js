@@ -3,20 +3,17 @@
  *
  *   1. Research question category      - compared with all articles in scope
  *   2. Research question sub-category  - compared with its category
- *   3. Problem type                    - an optional check, asked only in the
- *                                        categories where it significantly
- *                                        improved the first suggestion when
- *                                        the tree was tested
  *   Result                             - the method types those choices point to,
  *                                        the evidence, and the articles behind it
  *
+ * The tree and its wording follow the manuscript (Section 3.6, Appendix B).
  * Every step lists its options strongest association first. Everything said
  * about the literature comes from data/methods/review.json, which
  * build_methods_data.py makes from the workbook, including the rule inputs.
  * Shares, lifts and z scores are worked out here from the articles, so they
  * can also be given for combinations the workbook does not tabulate.
  *
- * The answers live in the URL hash (#category/sub-category[/problem]), so a
+ * The answers live in the URL hash (#category/sub-category), so a
  * result can be bookmarked or shared and the back button steps back.
  */
 (function () {
@@ -36,7 +33,6 @@
   // Path segments that stand for "no narrower choice".
   var NO_CATEGORY = "other";
   var ALL_SUBS = "all";
-  var ANY_PROBLEM = "any";
 
   // --- The review's articles -----------------------------------------------
 
@@ -50,16 +46,14 @@
       methodName: {},
       categories: payload.categories,
       subs: payload.subcategories,
-      problems: payload.problems,
       profiles: payload.profiles,
-      accuracy: payload.accuracy,
       specific: payload.specific.map(function (s) {
         return { name: s[0], method: methodIds[s[1]] };
       })
     };
     payload.methods.forEach(function (m) { data.methodName[m.id] = m.name; });
 
-    data.subs.concat(data.problems).forEach(function (group) {
+    data.subs.forEach(function (group) {
       group.shared = group.shared.map(function (i) { return methodIds[i]; });
     });
 
@@ -73,8 +67,7 @@
         cited: row[5],
         sub: data.subs[row[6]],
         methods: row[7].map(function (i) { return methodIds[i]; }),
-        problems: row[8].map(function (i) { return data.problems[i].id; }),
-        specific: row[9]
+        specific: row[8]
       };
     });
 
@@ -98,10 +91,6 @@
 
   function subsOf(cat) {
     return D.subs.filter(function (s) { return s.category === cat.id; });
-  }
-
-  function withProblem(articles, problem) {
-    return articles.filter(function (a) { return a.problems.indexOf(problem.id) >= 0; });
   }
 
   /* 'Other / general' holds the articles no sub-category term matched. It is a
@@ -160,24 +149,11 @@
     return y.z - x.z;
   }
 
-  /* Column F: the method types a problem type points to within a category.
-     The combination must also say more than the problem type does alone. */
-  function refinements(parent, problem) {
-    var overall = {};
-    associations(withProblem(D.articles, problem), D.articles).forEach(function (a) {
-      overall[a.id] = a.share;
-    });
-    return associations(withProblem(parent, problem), parent).filter(function (a) {
-      return isLeading(a) && isDistinctive(a) &&
-        a.share > overall[a.id];
-    }).sort(byZ);
-  }
-
   // --- State ---------------------------------------------------------------
   //
-  // The path is [category, sub-category], with a problem type after it in the
-  // categories that check it, or just [other] when no category fits. Walking it validates it, so a stale or hand-edited hash
-  // simply stops at the last step that made sense.
+  // The path is [category, sub-category], or just [other] when no category
+  // fits. Walking it validates it, so a stale or hand-edited hash simply stops
+  // at the last step that made sense.
 
   var revealResult = false;
 
@@ -206,7 +182,7 @@
   }
 
   function walk(path) {
-    var state = { steps: [], current: "category", cat: null, sub: null, problem: null };
+    var state = { steps: [], current: "category", cat: null, sub: null };
     var rest = path.slice(1);
 
     if (path[0] === NO_CATEGORY) {
@@ -232,30 +208,13 @@
       label: "Sub-category",
       answer: state.sub ? state.sub.name : "The category as a whole"
     });
-
-    if (!state.cat.check) {
-      state.current = "result";
-      return state;
-    }
-
-    state.current = "problem";
-    var problemId = rest.shift();
-    state.problem = find(D.problems, problemId);
-    if (!state.problem && problemId !== ANY_PROBLEM) {
-      return state;
-    }
-    state.steps.push({
-      label: "Problem type",
-      answer: state.problem ? state.problem.name : "None of these"
-    });
     state.current = "result";
     return state;
   }
 
-  /* What the tree suggests for a set of answers.
-     - Method types leading at the branch (the category when the sub-category
-       has too few articles), plus any the problem type points to.
-     - Ordered by the largest share behind each one.
+  /* What the tree suggests for a set of answers (Appendix B).
+     - Method types used by at least the minimum share at the branch (the
+       category when the sub-category has too few articles), largest first.
      - Distinctive types that are not common enough to lead are kept apart. */
   function suggest(state) {
     var catArticles = state.cat ? state.cat.articles : D.articles;
@@ -264,33 +223,16 @@
     var base = useSub ? state.sub.articles : catArticles;
     var parent = useSub ? catArticles : D.articles;
     var branch = associations(base, parent);
-    var refined = state.problem ? refinements(catArticles, state.problem) : [];
-
-    var picks = {};
-    function pick(a) {
-      picks[a.id] = picks[a.id] || { id: a.id, weight: 0, branch: null, refined: null };
-      picks[a.id].weight = Math.max(picks[a.id].weight, a.share);
-      return picks[a.id];
-    }
-    branch.filter(isLeading).forEach(pick);
-    refined.forEach(function (a) { pick(a).refined = a; });
-    branch.forEach(function (a) {
-      if (picks[a.id]) {
-        picks[a.id].branch = a;
-      }
-    });
+    var leading = branch.filter(isLeading);
 
     return {
       thin: thin,
       useSub: useSub,
       base: base,
       branch: branch,
-      refined: refined,
-      methods: Object.keys(picks)
-        .map(function (m) { return picks[m]; })
-        .sort(function (x, y) { return y.weight - x.weight; }),
+      methods: leading.map(function (a) { return { id: a.id, branch: a }; }),
       also: branch.filter(function (a) {
-        return isDistinctive(a) && !picks[a.id];
+        return isDistinctive(a) && !isLeading(a);
       }).sort(byZ)
     };
   }
@@ -394,11 +336,11 @@
 
   /* What an option leads to, worked out by suggest() itself so that it always
      agrees with the result: the same method types, in the same order. */
-  function suggestion(label, state, plain) {
+  function suggestion(label, state) {
     var result = suggest(state);
     return '<span class="ap-ms-option-leads"><strong>' + label + (result.thin ? ", from the category" : "") + ":</strong> " +
       result.methods.map(function (m) {
-        return esc(D.methodName[m.id]) + (plain ? "" : " " + pct(m.branch.share));
+        return esc(D.methodName[m.id]) + " " + pct(m.branch.share);
       }).join(", ") + "</span>";
   }
 
@@ -516,53 +458,6 @@
     );
   }
 
-  /* Economic evaluation is the method type the check helps most with, so the
-     tree lists the problem types that point to it first. Problem types that do
-     not significantly shift method use here are not offered. */
-  function drawProblem(state) {
-    var parent = state.cat.articles;
-    var test = D.accuracy.categories[state.cat.id];
-    var shifts = [];
-
-    function pointsToEcon(x) {
-      return x.found.some(function (a) { return a.id === "econ"; }) ? 1 : 0;
-    }
-
-    D.problems.forEach(function (p) {
-      var found = refinements(parent, p);
-      if (found.length) {
-        shifts.push({ problem: p, n: found[0].n, found: found });
-      }
-    });
-    shifts.sort(function (x, y) {
-      return pointsToEcon(y) - pointsToEcon(x) || y.found[0].z - x.found[0].z;
-    });
-
-    return (
-      stepHead("3 (optional)", "Does your study also involve one of these problem types?",
-        "These shift which method types are used within this category" +
-        (shifts.some(pointsToEcon) ? ". Those pointing to economic evaluation come first, then the strongest links" : ", strongest link first") +
-        ". &ldquo;Suggests&rdquo; gives the resulting method types, combined with your earlier answers. &ldquo;Stands out for&rdquo; " +
-        "compares articles of that problem type with the category as a whole. " +
-        "In testing, this check raised the share of correct first suggestions from " + pct(test.first[0]) + " to " + pct(test.first[1]) + ".") +
-      options(shifts.map(function (x) {
-        return optionButton({
-          pick: x.problem.id,
-          title: x.problem.name,
-          badge: strength(x.found[0].z),
-          meta: suggestion("Suggests", { cat: state.cat, sub: state.sub, problem: x.problem }, true) +
-            plural(x.n, "article") + " in the category &middot; stands out for: " + x.found.map(link).join(", ")
-        });
-      }).concat(optionButton({
-        pick: ANY_PROBLEM,
-        title: "None of these",
-        sub: "Show the suggestion without this check",
-        meta: suggestion("Suggests", { cat: state.cat, sub: state.sub }, true),
-        quiet: true
-      })))
-    );
-  }
-
   // --- Drawing: the result -------------------------------------------------
 
   function stat(label, share, detail) {
@@ -601,9 +496,6 @@
     if (distinct) {
       why.push("clearly more common here than in " + (result.useSub ? "the category" : "the review") + " as a whole");
     }
-    if (item.refined) {
-      why.push("favoured for this problem type");
-    }
     var sentence = why.join("; ");
 
     var stats = "";
@@ -617,44 +509,9 @@
     } else {
       stats += stat("Review", pct(all.share), "of " + plural(all.n, "article"));
     }
-    if (state.problem) {
-      var parent = state.cat.articles;
-      var here = associations(withProblem(parent, state.problem), parent).filter(function (a) { return a.id === id; })[0];
-      stats += stat("Problem type", here.n ? pct(here.share) : "&ndash;",
-        here.n
-          ? "of " + plural(here.n, "article") + " in the category, " + times(here.lift) + " the category"
-          : "no articles in the category");
-      if (result.useSub) {
-        var both = withProblem(state.sub.articles, state.problem);
-        var count = countMethods(both)[id];
-        stats += both.length >= D.rules.minArticles
-          ? stat("Both together", pct(count / both.length), "of " + plural(both.length, "article"))
-          : stat("Both together", fmt(count), "of only " + plural(both.length, "article"));
-      }
-    }
-
-    // How this kind of suggestion fared in testing, where there were enough.
-    var added = D.accuracy.extras[id];
-    var usual = D.accuracy.precision[0];
-    var weaker = "";
-    if (item.refined && !leads && added[0] >= D.rules.minArticles) {
-      var held = added[1] / added[0];
-      weaker = '<p class="ap-ms-note mb-2"><strong>' +
-        (held < usual ? "Weaker evidence." : "Based on the problem type.") +
-        "</strong> Only the problem type points to this method type. In testing, " + pct(held) + " of the " + fmt(added[0]) +
-        " times it was added this way, the article did use it, compared with " + pct(usual) +
-        " for suggestions based on the sub-category.</p>";
-    }
-
     // Where the words that define the group also define the method type, part
     // of the link is there by construction.
-    var circular = [];
-    if (result.useSub && distinct && state.sub.shared.indexOf(id) >= 0) {
-      circular.push("sub-category");
-    }
-    if (item.refined && state.problem.shared.indexOf(id) >= 0) {
-      circular.push("problem type");
-    }
+    var circular = result.useSub && distinct && state.sub.shared.indexOf(id) >= 0;
 
     var profile = state.cat && D.profiles[state.cat.id + "|" + id];
     var techniques = topSpecific(result.base, id, 5);
@@ -664,7 +521,7 @@
       "<h3>" + esc(D.methodName[id]) + "</h3>" +
       '<p class="ap-ms-fit is-good"><i class="bi bi-check-circle"></i><span>' +
       esc(sentence.charAt(0).toUpperCase() + sentence.slice(1)) + ".</span></p>" +
-      '<dl class="ap-ms-stats">' + stats + "</dl>" + weaker +
+      '<dl class="ap-ms-stats">' + stats + "</dl>" +
       (techniques.length
         ? '<p class="ap-ms-note"><strong>Most named here:</strong> ' + esc(techniques.join(", ")) + ".</p>"
         : "") +
@@ -674,26 +531,11 @@
           '<p class="ap-ms-note"><strong>Techniques.</strong> ' + esc(profile[1]) + "</p>" +
           '<p class="ap-ms-note"><strong>Distinctive features.</strong> ' + esc(profile[2]) + "</p></details>"
         : "") +
-      (circular.length
+      (circular
         ? '<p class="ap-ms-fit is-warn"><i class="bi bi-exclamation-circle"></i><span>Some of the same keywords assign both this ' +
-          circular.join(" and ") + " and this method type, so the link is partly built in and is likely overstated.</span></p>"
+          "sub-category and this method type, so the link is partly built in and is likely overstated.</span></p>"
         : "") +
       "</div>"
-    );
-  }
-
-  /* How often the first suggestion held up for test articles in this category.
-     The test always starts from a sub-category, so it says nothing about
-     results that skip it. */
-  function testedNote(state) {
-    if (!state.sub) {
-      return "";
-    }
-    var test = D.accuracy.categories[state.cat.id];
-    return (
-      '<p class="ap-hint mb-3">When the tree was tested on ' + plural(test.tested, "article") +
-      " from this category, its first suggestion was a method type the article used " +
-      pct(test.first[state.problem ? 1 : 0]) + " of the time.</p>"
     );
   }
 
@@ -711,10 +553,6 @@
       notices += "<p>Without a category there is little to go on: this is simply what is most used across the review. " +
         "Use the filters below to look for articles closer to your question.</p>";
     }
-    if (state.problem && !result.refined.length) {
-      notices += "<p>&ldquo;" + esc(state.problem.name) + "&rdquo; does not clearly change which method types are used " +
-        "in this category, so it has not altered the suggestion.</p>";
-    }
 
     return (
       '<div class="card mb-4 ap-ms-result">' +
@@ -723,12 +561,7 @@
       '<span class="card-title">Suggested method type' + (picked.length === 1 ? "" : "s") + "</span></div>" +
       '<div class="card-body">' +
       (notices ? '<div class="ap-ms-notice">' + notices + "</div>" : "") +
-      testedNote(state) +
-      (picked.length > 1
-        ? '<p class="ap-hint mb-3">Listed by share of articles, highest first' +
-          (result.refined.length ? ", using the larger of the " + (result.useSub ? "sub-category" : "category") + " and problem type shares" : "") +
-          ".</p>"
-        : "") +
+      (picked.length > 1 ? '<p class="ap-hint mb-3">Listed by share of articles, highest first.</p>' : "") +
       result.methods.map(function (m) { return methodCard(state, result, m); }).join("") +
       (result.also.length
         ? '<h3 class="ap-out-title mt-4">Less common, but distinctive here</h3><ul class="ap-ms-alts">' +
@@ -763,7 +596,6 @@
       suggested: result.methods.map(function (m) { return m.id; }),
       method: "suggested",
       scope: state.sub ? "sub" : "cat",
-      problem: state.problem ? state.problem.id : ANY_PROBLEM,
       since: 0,
       specific: [],
       sort: "cited",
@@ -784,9 +616,6 @@
     var pool = explore.scope === "sub" ? explore.sub.articles
       : explore.cat ? explore.cat.articles
       : D.articles;
-    if (explore.problem !== ANY_PROBLEM) {
-      pool = withProblem(pool, find(D.problems, explore.problem));
-    }
     return pool.filter(function (a) {
       return a.year >= explore.since && a.methods.some(function (m) {
         return methods.indexOf(m) >= 0;
@@ -849,8 +678,6 @@
         .concat(D.methodIds.map(function (m) { return [m, D.methodName[m]]; }))
         .concat([["all", "All method types"]])) +
       (scopes.length > 1 ? select("Research question", "scope", scopes) : "") +
-      select("Problem type", "problem", [[ANY_PROBLEM, "Any problem type"]]
-        .concat(D.problems.map(function (p) { return [p.id, p.name]; }))) +
       select("Published", "since", [[0, "Any year"], [2020, "2020 or later"], [2023, "2023 or later"], [2025, "2025 or later"]]) +
       "</div>" +
       '<div class="ap-ms-specific mt-3">' +
@@ -914,12 +741,11 @@
   }
 
   function downloadCsv(list) {
-    var header = ["Title", "Authors", "Year", "Source", "Citations", "DOI", "Category", "Sub-category", "Problem types", "Method types", "Specific methods"];
+    var header = ["Title", "Authors", "Year", "Source", "Citations", "DOI", "Category", "Sub-category", "Method types", "Specific methods"];
     var lines = [header.join(",")].concat(list.map(function (a) {
       return [
         a.title, a.authors, a.year, a.source, a.cited, a.doi,
         find(D.categories, a.sub.category).name, a.sub.name,
-        a.problems.map(function (p) { return find(D.problems, p).name; }).join("; "),
         a.methods.map(function (m) { return D.methodName[m]; }).join("; "),
         a.specific.map(function (i) { return D.specific[i].name; }).join("; ")
       ].map(csvCell).join(",");
@@ -1001,10 +827,7 @@
     } else {
       resultHost.innerHTML = "";
       explore = null;
-      stepHost.innerHTML =
-        state.current === "category" ? drawCategory()
-        : state.current === "sub" ? drawSub(state)
-        : drawProblem(state);
+      stepHost.innerHTML = state.current === "category" ? drawCategory() : drawSub(state);
     }
     revealResult = false;
   }
@@ -1016,37 +839,6 @@
       var value = D.rules[rule];
       el.textContent = /Share|Distinctive/.test(rule) ? pct(value) : value;
     });
-  }
-
-  /* "How well it does" in the notes at the foot of the page. */
-  function drawAccuracy() {
-    var t = D.accuracy;
-    var seldom = D.methodIds.filter(function (m) { return t.methodRecall[m] < 0.1; });
-    var checked = D.categories.filter(function (c) { return c.check; });
-    function row(label, values) {
-      return "<tr><td>" + label + "</td><td>" + pct(values[0]) + "</td><td>" + pct(values[1]) + "</td></tr>";
-    }
-    document.getElementById("msAccuracy").innerHTML =
-      '<h3 class="ap-out-title mt-4">How accurate is it?</h3>' +
-      "<p>The same rules were learnt from " + fmt(t.trained) + " of the articles and tested on the other " + fmt(t.tested) +
-      ", by comparing what they suggest with the method types each article used.</p>" +
-      '<div class="table-responsive"><table class="table table-sm">' +
-      "<thead><tr><th>Test result</th><th>Category and sub-category</th><th>With problem type check</th></tr></thead><tbody>" +
-      row("First suggestion is a method type the article used", t.first) +
-      row("At least one suggestion is", t.anyCorrect) +
-      row("Share of suggestions that are", t.precision) +
-      row("Share of the method types used that were suggested", t.recall) +
-      "</tbody></table></div>" +
-      "<p>Treat the suggestions as a starting point. The problem type is only checked where it raised the share of correct first " +
-      "suggestions by at least " + Math.round(D.rules.minGain * 100) + " percentage points and the gain is statistically significant" +
-      (checked.length
-        ? ": " + esc(checked.map(function (c) { return c.name; }).join("; ")) +
-          ". This was decided using the same test articles, so the gain shown is probably a little generous."
-        : ". No category currently meets both conditions.") +
-      (seldom.length
-        ? " Some method types are rarely or never suggested, because few articles in any one group use them: " +
-          esc(names(seldom)) + "."
-        : "") + "</p>";
   }
 
   // --- Wiring --------------------------------------------------------------
@@ -1092,7 +884,6 @@
       D = unpack(payload);
       bind();
       fillRules();
-      drawAccuracy();
       render();
     });
   });
